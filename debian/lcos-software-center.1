@@ -1,0 +1,51 @@
+.TH LCOS-SOFTWARE-CENTER 1 "December 2026" "LCOS 1.1" "LCOS Manual"
+.SH NAME
+lcos-software-center \- add and remove hand-picked software on LCOS
+.SH SYNOPSIS
+.B lcos-software-center
+[\fIOPTION\fR]...
+.SH DESCRIPTION
+LCOS Software Center is a GTK 3 window for installing and removing the
+programs in the LCOS catalog. The window runs as the user. Installing or
+removing asks for an administrator password and runs
+.B lcos-software-center-priv
+through
+.BR pkexec .
+.PP
+The helper accepts a catalog id only. Package names, repository URLs and
+downloaded packages come from the root-owned catalog, not from the desktop
+session. Removals use
+.B apt-get remove
+(never purge) and are refused when the change would remove an essential,
+required or important package, or
+.B lcos-base
+or
+.BR lcos-desktop .
+.SH OPTIONS
+.TP
+.BI \-\-show= PAGE
+Open
+.I home
+,
+.I installed
+, a category
+.RI ( cat:internet )
+or a program
+.RI ( app:steam ).
+.TP
+.BI \-\-confirm= ID
+Open the install or remove confirmation for a catalog id.
+.TP
+.BI \-\-progress= ID:FRACTION
+Draw the progress dialog without calling pkexec. Used for screenshots.
+.SH FILES
+.TP
+.I /usr/share/lcos-software-center/catalog.ini
+The curated catalog.
+.TP
+.I /usr/libexec/lcos-software-center-priv
+The root helper.
+.SH SEE ALSO
+.BR lcos-settings (1),
+.BR apt-get (8),
+.BR pkexec (1)

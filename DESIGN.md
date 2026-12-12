@@ -1,0 +1,141 @@
+# LCOS Software Center
+
+Status: **working installer**. The window is the approved mockup. Install and
+remove call apt through `lcos-software-center-priv`, started with pkexec.
+
+## 1. UX
+
+Classic chrome, the same as LCOS Command Center: WM title bar (xfwm4), a menu bar
+(`_File _Edit _View _Software _Help`, with a different mnemonic letter for each),
+a toolbar (Back, Forward, Home, Installed, and search on the right) and a status bar.
+There is no HeaderBar and no client-side decoration. Colours come from the active GTK
+theme (`@theme_*` names in the CSS). The few fixed colours are the amber "Alpha"
+accent, the red Remove button, the white text on the banner, and the monospace apt log.
+
+* **Sidebar:** Home, Installed, then 8 categories with counts.
+* **Home:** a featured banner (Steam, Ladybird, LibreOffice, Lunduke City), then
+  "LCOS Picks" and a "Games" row.
+* **Tiles:** a 64 px icon, the name, a two-line summary, and one chip for the
+  source, or a green "Installed" tick. Clicking a tile opens the detail page.
+* **Detail page:** header card, one Install or Remove button, a notice bar,
+  a drawn screenshot, a Details card and the description. Version and size come
+  from dpkg when the program is installed, otherwise from `apt-cache show`, and
+  the catalog numbers are the fallback.
+* **Installed:** programs dpkg says are installed. Protected components that are
+  actually installed are listed under "Part of LCOS" with a lock and no button.
+* **Transaction dialog:** a numbered confirmation built from the same plan the
+  helper runs, then a progress view. The helper writes `STEP`, `PROGRESS` and
+  `LOG` lines; the log is monospace (Clearlooks does not style `textview.monospace`
+  on its own).
+
+The icons come from the installed icon theme (LCOS uses `elementary-xfce`).
+Apps the theme does not know get a drawn monogram. No logos are bundled.
+
+## 2. Catalog (`data/catalog.ini`)
+
+GKeyFile. Featured, picks, categories, `[Repo id]` and `[App id]` groups, as in
+the original mockup. The full `brave-browser` package is not in the catalog.
+Brave Origin stays, and it is removable. Ladybird uses the Ubuntu noble suite
+and keeps the alpha badge. Signing keys are stored under `/usr/share/keyrings`.
+
+Version and size fields are fallbacks. The window asks apt and dpkg at run time.
+
+## 3. Install backends
+
+| Source | Example | What the helper does |
+|---|---|---|
+| `devuan` / `lcos` | LibreOffice | `apt-get update`, simulate, `apt-get install -y` |
+| `vendor-repo` | Brave Origin, Ladybird | If not preconfigured: fetch the key over HTTPS into `/usr/share/keyrings`, write a deb822 `.sources` file with `Signed-By` (never `apt-key`, never `trusted=yes`), `apt-get update`, install |
+| `vendor-deb` | Steam | `apt-get update`, download the `.deb` with curl (`--proto =https --fail`) to `/var/cache/lcos-software-center/`, check the package name with `dpkg-deb`, `apt-get install -y ./file.deb` |
+
+**Steam.** `https://repo.steampowered.com/steam/archive/stable/steam_latest.deb`
+(package `steam-launcher`). The helper does not run `dpkg --add-architecture i386`
+and does not install `steam-libs-i386`. Steam asks for its 32-bit libraries on
+first launch. `apt-get update` runs first so the terminal, zenity and python3-apt
+dependencies can be found. apt's normal Recommends behaviour still applies, so
+a recommendation such as `steam-libs-amd64` can be pulled in by apt itself.
+`remove` leaves the package's configuration files, including Valve's source list.
+
+**Brave.** The Brave repository is `Preconfigured=true` on LCOS (brave-keyring
+ships on the ISO). Brave Origin is installed with `apt-get install brave-origin`
+and can be removed, so a computer can have no browser. The full `brave-browser`
+package is not offered. brave-keyring stays on the denylist.
+
+**Ladybird.** Alpha. The noble suite at `https://apt.ladybird.org/`, key
+`https://apt.ladybird.org/ladybird.asc`, written to
+`/usr/share/keyrings/ladybird-archive-keyring.asc`. There is no Debian suite.
+The detail page keeps the alpha warning. Bryan's call: ship the noble repo and
+see if it works.
+
+Before an install, the helper runs `apt-get -s install` and refuses the change
+if it would remove a protected, essential, required or important package, or
+`lcos-base` or `lcos-desktop`.
+
+## 4. Privilege model
+
+* The window runs as the user and never runs apt.
+* It runs `pkexec /usr/libexec/lcos-software-center-priv install|remove <app-id>`.
+  One polkit action, `org.lunduke.lcos-software-center.manage` (`auth_admin_keep`),
+  with `exec.path` pointing at the helper.
+* The helper takes only a catalog id. It reads `/usr/share/lcos-software-center/catalog.ini`
+  (the build-tree file only when that installed file is absent). The installed
+  catalog must be a regular file owned by root and not writable by other users.
+  It ignores `LCOS_SC_CATALOG`. The window may use that variable to display
+  another catalog; the helper will not act on it.
+* apt runs with `DEBIAN_FRONTEND=noninteractive` and `LC_ALL=C`. Status goes to
+  fd 3 (`APT::Status-Fd`) and is turned into `PROGRESS` lines. A dpkg lock is
+  reported as "Another program is installing software."
+* Downloads use `curl --proto =https --proto-redir =https --fail`.
+
+## 5. Protecting critical packages
+
+Three layers:
+
+1. **The catalog.** Core entries have `Removable=false` and, when installed,
+   show under "Part of LCOS" with a lock.
+2. **A denylist** in `protected_packages()`: apt, dpkg, sudo, pkexec, polkitd,
+   sysvinit-core, elogind, eudev, the kernel and display pieces, the XFCE core,
+   network-manager, pulseaudio, the `lcos-*` base packages, and brave-keyring.
+3. **apt's own data.** Before a removal (and before an install, in case it would
+   remove something) the helper runs `apt-get -s`. It refuses if any package that
+   would be removed is `Essential: yes`, `Protected: yes`, `Priority: required`
+   or `important`, on the denylist, or is `lcos-base` or `lcos-desktop`. A package
+   it cannot check is refused too. The removal itself is `apt-get remove`, never
+   `purge`, so settings survive. `autoremove` runs only when a second simulation
+   says it is safe; otherwise it is skipped and the log says why.
+
+## 6. Building
+
+```sh
+meson setup _build && meson compile -C _build && meson test -C _build
+./_build/lcos-software-center
+sudo ./_build/lcos-software-center-priv install galculator
+packaging/build-deb.sh
+```
+
+`meson test` runs the catalog and safety tests with no display. The GUI test
+skips (exit 77) when `DISPLAY` and `WAYLAND_DISPLAY` are unset.
+
+Screenshot flags: `--show=home|installed|cat:<id>|app:<id>`, `--confirm=<id>`,
+`--progress=<id>:0.62` (draws the dialog and does not call pkexec), `--maximize`.
+`--fresh-state` is accepted and ignored.
+
+## 7. Decisions
+
+* **Ladybird:** official apt repo, Ubuntu noble suite, alpha badge kept.
+* **Brave:** Brave Origin only, and it is removable. Not the full brave-browser
+  package. brave-keyring and the Brave repo stay.
+* **Steam:** Valve's `.deb`, then Steam handles i386 itself.
+* **Curation:** the rest of the catalog is unchanged. A later list can add or
+  drop programs.
+
+## 8. Still open
+
+* Whether the Software Center should show an Updates view, or leave that to
+  lcos-updates / "Check for updates…". It does not show one now.
+* Icons and screenshots from Debian DEP-11 AppStream data, or artwork shipped
+  by LCOS. The window still draws a placeholder screenshot and a monogram when
+  the icon theme has nothing.
+* Proprietary software besides Steam. Steam keeps its Proprietary chip.
+* Ladybird's noble build on a Devuan system. The dependencies were checked
+  against trixie; running it is the remaining question.

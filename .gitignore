@@ -1,0 +1,11 @@
+build/
+_build/
+obj-*/
+packaging/debs/
+debian/.debhelper/
+debian/files
+debian/*.substvars
+debian/*.debhelper.log
+debian/debhelper-build-stamp
+debian/lcos-software-center/
+debian/tmp/
