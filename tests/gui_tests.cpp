@@ -144,6 +144,46 @@ int main(int argc, char** argv) {
     check(saw_log, "progress dialog has a log");
     check(mono, "progress log uses a monospace font");
 
+    auto rss_kb = [] {
+      FILE* status = std::fopen("/proc/self/status", "r");
+      long kb = 0;
+      if (status == nullptr) {
+        return kb;
+      }
+      char line[256];
+      while (std::fgets(line, sizeof line, status) != nullptr) {
+        if (std::strncmp(line, "VmRSS:", 6) == 0) {
+          std::sscanf(line + 6, "%ld", &kb);
+        }
+      }
+      std::fclose(status);
+      return kb;
+    };
+    auto widget_count = [](GtkWidget* root) {
+      int n = 0;
+      walk(root, [&](GtkWidget*) { ++n; });
+      return n;
+    };
+    window->navigate("home");
+    while (g_main_context_pending(nullptr)) {
+      g_main_context_iteration(nullptr, FALSE);
+    }
+    const long rss_before = rss_kb();
+    const int widgets_before = widget_count(GTK_WIDGET(window->gobj()));
+    for (int i = 0; i < 30; ++i) {
+      window->navigate(i % 2 == 0 ? "cat:office" : "app:libreoffice");
+    }
+    window->navigate("home");
+    while (g_main_context_pending(nullptr)) {
+      g_main_context_iteration(nullptr, FALSE);
+    }
+    const long rss_after = rss_kb();
+    const int widgets_after = widget_count(GTK_WIDGET(window->gobj()));
+    std::fprintf(stderr, "navigation rss %ld -> %ld kB, widgets %d -> %d\n", rss_before, rss_after,
+                 widgets_before, widgets_after);
+    check(widgets_after <= widgets_before + 5, "page widgets are freed");
+    check(rss_after < rss_before + 8192, "memory stays flat over 30 navigations");
+
     window->hide();
     delete window;
     app->quit();

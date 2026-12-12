@@ -20,17 +20,25 @@ struct CommandOutput {
   std::string spawn_error;
 };
 
+struct CaptureOptions {
+  int timeout_sec = 0;
+  bool c_locale = false;
+};
+
 struct StreamOptions {
   bool apt_status_fd = false;
   int timeout_sec = 2700;
+  // When this returns true the child is stopped and spawn_error is "Cancelled."
+  std::function<bool()> should_stop;
 };
 
 struct StreamHandlers {
   std::function<void(const std::string& line)> on_log;
   std::function<void(double fraction)> on_progress;
+  std::function<void(const std::string& status_line)> on_status;
 };
 
-CommandOutput capture_command(const std::vector<std::string>& argv);
+CommandOutput capture_command(const std::vector<std::string>& argv, CaptureOptions options = {});
 CommandOutput stream_command(const std::vector<std::string>& argv, const StreamOptions& options,
                              const StreamHandlers& handlers);
 

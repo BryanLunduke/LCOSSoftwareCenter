@@ -66,14 +66,15 @@ HelperClient::~HelperClient() {
   }
 }
 
-bool HelperClient::start(const std::string& verb, const std::string& app_id, std::string* error) {
-  if (verb != "install" && verb != "remove") {
+bool HelperClient::start(const std::string& verb, const std::string& app_id, std::string* error,
+                         bool autoremove) {
+  if (verb != "install" && verb != "remove" && verb != "recover") {
     if (error != nullptr) {
       *error = "Internal error.";
     }
     return false;
   }
-  if (!valid_app_id(app_id)) {
+  if (verb != "recover" && !valid_app_id(app_id)) {
     if (error != nullptr) {
       *error = "That program is not in the catalog.";
     }
@@ -92,7 +93,16 @@ bool HelperClient::start(const std::string& verb, const std::string& app_id, std
     }
     return false;
   }
-  std::vector<std::string> argv = {"pkexec", helper, verb, app_id};
+  std::vector<std::string> argv = {"pkexec", helper};
+  if (verb == "recover") {
+    argv.push_back("recover");
+  } else {
+    argv.push_back(verb);
+    argv.push_back(app_id);
+    if (verb == "remove" && !autoremove) {
+      argv.push_back("no-autoremove");
+    }
+  }
   int out_fd = -1;
   Glib::Pid pid = 0;
   try {
@@ -133,9 +143,10 @@ bool HelperClient::start(const std::string& verb, const std::string& app_id, std
 
 void HelperClient::cancel() {
   cancelled_ = true;
-  if (pid_ != 0 && !started_work_ && !child_exited_) {
-    ::kill(pid_, SIGTERM);
+  if (dpkg_phase_ || pid_ == 0 || child_exited_) {
+    return;
   }
+  ::kill(pid_, SIGTERM);
 }
 
 bool HelperClient::on_io(Glib::IOCondition cond) {
@@ -211,6 +222,16 @@ void HelperClient::handle_line(const std::string& raw) {
     started_work_ = true;
     return;
   }
+  if (event.kind == HelperLineKind::Phase) {
+    started_work_ = true;
+    if (event.text == "dpkg") {
+      dpkg_phase_ = true;
+    }
+    if (cb_.on_phase) {
+      cb_.on_phase(event.text);
+    }
+    return;
+  }
   if (!event.text.empty()) {
     started_work_ = true;
     if (cb_.on_log) {
@@ -232,8 +253,10 @@ void HelperClient::maybe_finish() {
   if (cancelled_ && error_.empty()) {
     error_ = "Cancelled.";
   } else if (exit_code_ != 0 && error_.empty()) {
-    if (exit_code_ == 126 || exit_code_ == 127) {
-      error_ = "Authentication was cancelled or denied.";
+    if (exit_code_ == 126) {
+      error_ = "Authentication was cancelled.";
+    } else if (exit_code_ == 127) {
+      error_ = "No authentication agent is running, or the request was not authorized.";
     } else {
       error_ = "Could not finish (the helper exited with status " + std::to_string(exit_code_) +
                ").";

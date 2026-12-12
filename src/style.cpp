@@ -76,7 +76,6 @@ button.sc-big-button.suggested-action, .sc-go.suggested-action {
   background-image: linear-gradient(to bottom, shade(@theme_selected_bg_color, 1.12), shade(@theme_selected_bg_color, 0.82));
   border: 1px solid shade(@theme_selected_bg_color, 0.62);
   color: @theme_selected_fg_color;
-  text-shadow: 0 1px alpha(black, 0.25);
   box-shadow: inset 0 1px alpha(white, 0.35);
 }
 button.sc-big-button.suggested-action:hover, .sc-go.suggested-action:hover {
@@ -87,7 +86,6 @@ button.sc-big-button.destructive-action, .sc-go.destructive-action {
   background-image: linear-gradient(to bottom, #d9655a, #a8352b);
   border: 1px solid #7d241c;
   color: white;
-  text-shadow: 0 1px alpha(black, 0.3);
 }
 button.sc-big-button.destructive-action label, .sc-go.destructive-action label { color: white; }
 button.sc-remove {

@@ -90,6 +90,8 @@ test('gui', gui_tests, timeout: 60, is_parallel: false)
 install_data('data/catalog.ini', install_dir: datadir)
 install_data('data/org.lunduke.LcosSoftwareCenter.desktop',
              install_dir: get_option('datadir') / 'applications')
+install_data('data/org.lunduke.LcosSoftwareCenter.metainfo.xml',
+             install_dir: get_option('datadir') / 'metainfo')
 
 # Hand-tuned hicolor PNGs. There is deliberately no scalable SVG: GTK would prefer it
 # over the pixel-aligned small sizes. The SVG sources live in data/icons/source/.

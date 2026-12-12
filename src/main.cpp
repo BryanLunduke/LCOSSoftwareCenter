@@ -11,6 +11,7 @@
 #include "catalog.hpp"
 #include "installed.hpp"
 #include "main_window.hpp"
+#include "safety.hpp"
 #include "style.hpp"
 
 #include <glib.h>
@@ -19,7 +20,6 @@
 #include <gtkmm/cssprovider.h>
 #include <gtkmm/messagedialog.h>
 
-#include <cstdlib>
 #include <string>
 
 namespace {
@@ -46,7 +46,11 @@ Options parse(int* argc, char** argv) {
       const std::string v = arg.substr(11);
       const auto colon = v.find(':');
       opt.progress_id = v.substr(0, colon);
-      opt.progress = colon == std::string::npos ? 0.5 : std::atof(v.c_str() + colon + 1);
+      double fraction = 0.5;
+      if (colon != std::string::npos) {
+        lcos::sc::parse_c_double(v.substr(colon + 1), &fraction);
+      }
+      opt.progress = fraction;
     } else if (arg == "--maximize") {
       opt.maximize = true;
     } else if (arg == "--fresh-state") {
@@ -107,6 +111,9 @@ int main(int argc, char* argv[]) {
     }
     window->present();
     window->unset_focus();
+    if (opt.confirm.empty() && opt.progress_id.empty()) {
+      window->offer_repair(true);
+    }
     if (opt.show != "home") {
       window->navigate(opt.show);
     }

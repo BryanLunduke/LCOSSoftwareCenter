@@ -1,14 +1,42 @@
+lcos-software-center (1.1.0-3) unstable; urgency=medium
+
+  * Fit every page at 800x600: reflow the detail page, let search shrink,
+    and scroll when a page is still wider than the window.
+  * Free the previous page on navigation so browsing does not leak widgets.
+  * Confirm-dialog sizes come from apt-get -s, including dependencies.
+  * The root helper trusts only a root-owned catalog under /usr.
+  * Check Valve's signed apt index before installing the Steam package.
+    Redirects stay on https and on Valve's own hosts.
+  * Removing Ladybird or Steam also removes that vendor apt source and
+    key. The Ladybird noble archive is pinned to the ladybird package.
+  * Tell pkexec's exit 126 (cancelled) from 127 (no agent). Recommend
+    mate-polkit, which does not depend on systemd.
+  * Stop an install when apt-get update could not fetch package lists,
+    and say that the network or a repository could not be reached.
+  * Use a theme icon when a catalog icon is missing. Firefox, Thunderbird
+    and LibreOffice show the apt version, or "unknown".
+  * Show a program's first-run note after it installs. Search as you type,
+    and say when nothing matches.
+  * Cancel is available until dpkg starts unpacking. The window stays open
+    while a change cannot be cancelled.
+  * Autoremove lists the extra packages and can be declined.
+  * Offer dpkg --configure -a when a previous install was interrupted.
+  * Packaging: a real synopsis, one desktop category, and AppStream data.
+
+ -- LCOS <lcos@lunduke.com>  Sat, 12 Dec 2026 19:20:00 +0000
+
 lcos-software-center (1.1.0-2) unstable; urgency=medium
 
   * Add a Terminal category for command-line programs, and move htop into it.
   * Move Cool Retro Term to System Tools, with the other terminal emulators,
     including Lunduke Terminal from the LCOS archive.
-  * Add the approved Devuan programs for LCOS 1.1 across the existing categories.
-    Remmina also installs remmina-plugin-vnc.
+  * Add the approved Devuan programs for LCOS 1.1 across the existing
+    categories. Remmina also installs remmina-plugin-vnc.
   * Add the application icon (a retail software box with a floppy disk in a
     window) as hicolor PNGs at 16, 22, 24, 32, 48, 64, 128, 256 and 512 px.
   * The desktop entry, the window and the About dialog now use
-    org.lunduke.LcosSoftwareCenter instead of the generic system-software-install.
+    org.lunduke.LcosSoftwareCenter instead of the generic
+    system-software-install.
 
  -- LCOS <lcos@lunduke.com>  Sat, 12 Dec 2026 16:30:00 +0000
 

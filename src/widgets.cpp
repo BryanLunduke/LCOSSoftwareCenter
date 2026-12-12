@@ -2,6 +2,7 @@
 
 #include "widgets.hpp"
 
+#include <glib.h>
 #include <gtkmm/icontheme.h>
 #include <gtkmm/image.h>
 #include <gtkmm/stylecontext.h>
@@ -48,15 +49,41 @@ void hsv(double h, double s, double v, double* r, double* g, double* b) {
 
 }  // namespace
 
+namespace {
+
+bool icon_file_ok(const Glib::RefPtr<Gtk::IconTheme>& theme, const std::string& name, int px) {
+  if (!theme->has_icon(name)) {
+    return false;
+  }
+  auto info = theme->lookup_icon(name, px);
+  if (!info) {
+    return false;
+  }
+  const std::string file = info.get_filename();
+  return !file.empty() && g_file_test(file.c_str(), G_FILE_TEST_IS_REGULAR);
+}
+
+Gtk::Widget* themed_icon(const std::string& name, int px) {
+  auto* image = Gtk::manage(new Gtk::Image());
+  image->set_from_icon_name(name, Gtk::ICON_SIZE_DIALOG);
+  image->set_pixel_size(px);
+  return image;
+}
+
+}  // namespace
+
 Gtk::Widget* make_app_icon(const App& app, int px) {
   auto theme = Gtk::IconTheme::get_default();
   for (const auto& name : app.icons) {
-    if (theme->has_icon(name)) {
-      auto* image = Gtk::manage(new Gtk::Image());
-      image->set_from_icon_name(name, Gtk::ICON_SIZE_DIALOG);
-      image->set_pixel_size(px);
-      return image;
+    if (icon_file_ok(theme, name, px)) {
+      return themed_icon(name, px);
     }
+  }
+  if (icon_file_ok(theme, "package-x-generic", px)) {
+    return themed_icon("package-x-generic", px);
+  }
+  if (icon_file_ok(theme, "application-x-executable", px)) {
+    return themed_icon("application-x-executable", px);
   }
   return Gtk::manage(new Monogram(app.name, px));
 }
@@ -169,7 +196,8 @@ bool BannerArt::on_draw(const Cairo::RefPtr<Cairo::Context>& cr) {
 }
 
 ScreenshotArt::ScreenshotArt(const std::string& caption) : caption_(caption) {
-  set_size_request(480, 290);
+  set_hexpand(true);
+  set_size_request(220, 150);
 }
 
 bool ScreenshotArt::on_draw(const Cairo::RefPtr<Cairo::Context>& cr) {

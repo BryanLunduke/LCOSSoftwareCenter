@@ -24,6 +24,8 @@ struct Repo {
   std::string architectures;
   std::string key_url;
   std::string signed_by;     // keyring path written into Signed-By:
+  std::string origin;        // Release Origin:, used for the apt pin
+  std::vector<std::string> pin_packages;
   bool preconfigured = false;
 };
 
@@ -53,6 +55,8 @@ struct App {
   std::string deb_url;
   std::string foreign_arch;
   std::string adds_repo;
+  std::string adds_key;
+  std::string first_run;
   std::string alt_method;
   bool default_install = false;
   bool removable = true;

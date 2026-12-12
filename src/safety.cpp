@@ -297,16 +297,26 @@ HelperLine parse_helper_line(const std::string& raw) {
   }
   if (line.rfind("PROGRESS ", 0) == 0) {
     event.kind = HelperLineKind::Progress;
-    event.progress = std::atof(line.c_str() + 9);
-    if (event.progress > 1.0) {
-      event.progress /= 100.0;
+    double value = 0;
+    if (!parse_c_double(line.substr(9), &value)) {
+      event.progress = 0;
+      return event;
     }
-    if (event.progress < 0.0) {
-      event.progress = 0.0;
+    if (value > 1.0) {
+      value /= 100.0;
     }
-    if (event.progress > 1.0) {
-      event.progress = 1.0;
+    if (value < 0.0) {
+      value = 0.0;
     }
+    if (value > 1.0) {
+      value = 1.0;
+    }
+    event.progress = value;
+    return event;
+  }
+  if (line.rfind("PHASE ", 0) == 0) {
+    event.kind = HelperLineKind::Phase;
+    event.text = line.substr(6);
     return event;
   }
   if (line.rfind("STEP ", 0) == 0) {
@@ -325,6 +335,642 @@ HelperLine parse_helper_line(const std::string& raw) {
   event.kind = HelperLineKind::Log;
   event.text = line;
   return event;
+}
+
+bool parse_c_double(const std::string& text, double* out) {
+  if (out == nullptr) {
+    return false;
+  }
+  const char* s = text.c_str();
+  while (*s == ' ' || *s == '\t') {
+    ++s;
+  }
+  if (*s == '\0') {
+    return false;
+  }
+  bool negative = false;
+  if (*s == '+') {
+    ++s;
+  } else if (*s == '-') {
+    negative = true;
+    ++s;
+  }
+  if (*s != '.' && !std::isdigit(static_cast<unsigned char>(*s))) {
+    return false;
+  }
+  double value = 0;
+  bool digit = false;
+  while (std::isdigit(static_cast<unsigned char>(*s))) {
+    digit = true;
+    value = value * 10.0 + (*s - '0');
+    ++s;
+  }
+  if (*s == '.') {
+    ++s;
+    double place = 0.1;
+    while (std::isdigit(static_cast<unsigned char>(*s))) {
+      digit = true;
+      value += (*s - '0') * place;
+      place *= 0.1;
+      ++s;
+    }
+  }
+  if (!digit) {
+    return false;
+  }
+  while (*s == ' ' || *s == '\t') {
+    ++s;
+  }
+  if (*s != '\0') {
+    return false;
+  }
+  *out = negative ? -value : value;
+  return true;
+}
+
+namespace {
+
+bool has_dotdot(const std::string& path) {
+  if (path == ".." || path.rfind("../", 0) == 0 || path.find("/../") != std::string::npos) {
+    return true;
+  }
+  return path.size() >= 3 && path.compare(path.size() - 3, 3, "/..") == 0;
+}
+
+std::string trim_copy(std::string text) {
+  while (!text.empty() && (text.front() == ' ' || text.front() == '\t')) {
+    text.erase(text.begin());
+  }
+  while (!text.empty() && (text.back() == ' ' || text.back() == '\t' || text.back() == '\r')) {
+    text.pop_back();
+  }
+  return text;
+}
+
+bool writable_by_others(unsigned mode) {
+  // Group or world write. The file type bits sit above the permission mask.
+  return (mode & 022u) != 0;
+}
+
+bool parse_apt_bytes(const std::string& text, long long* out) {
+  std::string compact;
+  for (char c : text) {
+    if (c != ',') {
+      compact.push_back(c);
+    }
+  }
+  compact = trim_copy(compact);
+  if (compact.empty()) {
+    return false;
+  }
+  const auto sp = compact.find(' ');
+  const std::string number = sp == std::string::npos ? compact : compact.substr(0, sp);
+  std::string unit = sp == std::string::npos ? std::string() : trim_copy(compact.substr(sp + 1));
+  double value = 0;
+  if (!parse_c_double(number, &value) || value < 0) {
+    return false;
+  }
+  long long mul = 1;
+  if (unit.empty() || unit == "B") {
+    mul = 1;
+  } else if (unit == "kB" || unit == "KB") {
+    mul = 1000LL;
+  } else if (unit == "MB") {
+    mul = 1000LL * 1000LL;
+  } else if (unit == "GB") {
+    mul = 1000LL * 1000LL * 1000LL;
+  } else if (unit == "TB") {
+    mul = 1000LL * 1000LL * 1000LL * 1000LL;
+  } else {
+    return false;
+  }
+  *out = static_cast<long long>(value * static_cast<double>(mul) + 0.5);
+  return true;
+}
+
+bool safe_pin_token(const std::string& text, bool allow_space) {
+  if (text.empty() || text.size() > 80) {
+    return false;
+  }
+  for (unsigned char c : text) {
+    if (std::isalnum(c) || c == '.' || c == '-' || c == '_' || c == '+') {
+      continue;
+    }
+    if (allow_space && c == ' ') {
+      continue;
+    }
+    return false;
+  }
+  return true;
+}
+
+}  // namespace
+
+bool catalog_path_is_system(const std::string& path) {
+  if (path.rfind("/usr/", 0) != 0 || has_dotdot(path)) {
+    return false;
+  }
+  return path == "/usr/share/lcos-software-center/catalog.ini" ||
+         path == "/usr/local/share/lcos-software-center/catalog.ini";
+}
+
+bool catalog_metadata_trusted(const std::string& path, bool symlink, bool regular, unsigned uid,
+                              unsigned mode, std::string* error) {
+  if (!catalog_path_is_system(path)) {
+    if (error != nullptr) {
+      *error = "The software catalog must be the installed file under /usr.";
+    }
+    return false;
+  }
+  if (symlink || !regular) {
+    if (error != nullptr) {
+      *error = "The software catalog must be a regular file owned by root.";
+    }
+    return false;
+  }
+  if (uid != 0 || writable_by_others(mode)) {
+    if (error != nullptr) {
+      *error = "The software catalog must be owned by root and not writable by other users.";
+    }
+    return false;
+  }
+  return true;
+}
+
+bool directory_metadata_trusted(bool symlink, bool is_dir, unsigned uid, unsigned mode) {
+  return !symlink && is_dir && uid == 0 && !writable_by_others(mode);
+}
+
+AptSizeSummary parse_apt_size_summary(const std::string& apt_output) {
+  AptSizeSummary summary;
+  std::istringstream in(apt_output);
+  std::string line;
+  while (std::getline(in, line)) {
+    if (!line.empty() && line.back() == '\r') {
+      line.pop_back();
+    }
+    const std::string need = "Need to get ";
+    if (line.rfind(need, 0) == 0) {
+      const auto of = line.find(" of archives");
+      if (of == std::string::npos) {
+        continue;
+      }
+      std::string phrase = line.substr(need.size(), of - need.size());
+      const auto slash = phrase.find('/');
+      if (slash != std::string::npos) {
+        phrase = phrase.substr(slash + 1);
+      }
+      long long bytes = 0;
+      if (parse_apt_bytes(phrase, &bytes)) {
+        summary.have_download = true;
+        summary.download_bytes = bytes;
+      }
+      continue;
+    }
+    const std::string after = "After this operation, ";
+    if (line.rfind(after, 0) == 0) {
+      std::string rest = line.substr(after.size());
+      const auto used = rest.find(" of additional disk space");
+      const auto used_alt = rest.find(" additional disk space");
+      const auto freed = rest.find(" of disk space will be freed");
+      const auto freed_alt = rest.find(" disk space will be freed");
+      size_t cut = std::string::npos;
+      bool is_freed = false;
+      if (used != std::string::npos) {
+        cut = used;
+      } else if (freed != std::string::npos) {
+        cut = freed;
+        is_freed = true;
+      } else if (used_alt != std::string::npos && rest.find("will be used") != std::string::npos) {
+        cut = used_alt;
+      } else if (freed_alt != std::string::npos) {
+        cut = freed_alt;
+        is_freed = true;
+      }
+      if (cut == std::string::npos) {
+        continue;
+      }
+      long long bytes = 0;
+      if (parse_apt_bytes(rest.substr(0, cut), &bytes)) {
+        summary.have_disk = true;
+        summary.disk_freed = is_freed;
+        summary.disk_bytes = bytes;
+      }
+    }
+  }
+  return summary;
+}
+
+std::vector<std::string> parse_apt_package_list(const std::string& apt_output, const std::string& heading) {
+  std::set<std::string> found;
+  bool in_list = false;
+  std::istringstream in(apt_output);
+  std::string line;
+  while (std::getline(in, line)) {
+    if (!line.empty() && line.back() == '\r') {
+      line.pop_back();
+    }
+    if (line.find(heading) != std::string::npos) {
+      in_list = true;
+      continue;
+    }
+    if (!in_list) {
+      continue;
+    }
+    if (line.empty() || line[0] != ' ') {
+      in_list = false;
+      continue;
+    }
+    std::istringstream row(line);
+    std::string tok;
+    while (row >> tok) {
+      tok = strip_arch(std::move(tok));
+      if (valid_package_name(tok)) {
+        found.insert(tok);
+      }
+    }
+  }
+  return std::vector<std::string>(found.begin(), found.end());
+}
+
+std::string repository_fetch_error(const std::string& apt_output) {
+  const char* markers[] = {
+      "Failed to fetch",
+      "Could not resolve",
+      "Temporary failure resolving",
+      "Temporary failure in name resolution",
+      "Network is unreachable",
+      "Network unreachable",
+      "Connection timed out",
+      "Connection refused",
+      "Could not connect",
+      "No address associated",
+      "The name or service is not known",
+      "Some index files failed to download",
+  };
+  std::string specific;
+  bool any = false;
+  std::istringstream in(apt_output);
+  std::string line;
+  while (std::getline(in, line)) {
+    if (!line.empty() && line.back() == '\r') {
+      line.pop_back();
+    }
+    bool hit = false;
+    for (const char* marker : markers) {
+      if (line.find(marker) != std::string::npos) {
+        hit = true;
+        break;
+      }
+    }
+    if (!hit) {
+      continue;
+    }
+    any = true;
+    if (line.find("Some index files failed to download") != std::string::npos && !specific.empty()) {
+      continue;
+    }
+    std::string clean = line;
+    if (clean.rfind("W: ", 0) == 0 || clean.rfind("E: ", 0) == 0) {
+      clean = clean.substr(3);
+    }
+    if (specific.empty() || line.find("Some index files failed") == std::string::npos) {
+      specific = clean;
+    }
+  }
+  if (!any) {
+    return {};
+  }
+  std::string message =
+      "No network, or a repository could not be reached. Check the connection and try again.";
+  if (!specific.empty()) {
+    message += " " + specific;
+  }
+  return message;
+}
+
+bool host_is_or_subdomain(const std::string& host, const std::string& parent) {
+  if (host.empty() || parent.empty()) {
+    return false;
+  }
+  if (host == parent) {
+    return true;
+  }
+  if (host.size() <= parent.size() + 1) {
+    return false;
+  }
+  const size_t at = host.size() - parent.size();
+  return host[at - 1] == '.' && host.compare(at, parent.size(), parent) == 0;
+}
+
+bool url_host_allowed(const std::string& url, const std::vector<std::string>& parents) {
+  if (!valid_https_url(url)) {
+    return false;
+  }
+  const std::string rest = url.substr(8);
+  const auto slash = rest.find('/');
+  std::string hostport = rest.substr(0, slash);
+  const auto colon = hostport.find(':');
+  if (colon != std::string::npos) {
+    const std::string port = hostport.substr(colon + 1);
+    if (port != "443" || port.empty()) {
+      return false;
+    }
+    hostport = hostport.substr(0, colon);
+  }
+  if (hostport.empty() || hostport.find(':') != std::string::npos) {
+    return false;
+  }
+  std::string host = hostport;
+  for (char& c : host) {
+    c = static_cast<char>(std::tolower(static_cast<unsigned char>(c)));
+  }
+  for (const auto& parent : parents) {
+    std::string want = parent;
+    for (char& c : want) {
+      c = static_cast<char>(std::tolower(static_cast<unsigned char>(c)));
+    }
+    if (host_is_or_subdomain(host, want)) {
+      return true;
+    }
+  }
+  return false;
+}
+
+bool valve_fingerprint_trusted(const std::string& fingerprint) {
+  std::string hex;
+  for (unsigned char c : fingerprint) {
+    if (c == ' ') {
+      continue;
+    }
+    hex.push_back(static_cast<char>(std::toupper(c)));
+  }
+  // Published Valve apt signing keys. InRelease is signed by one of these.
+  // https://repo.steampowered.com/steam/archive/stable/steam.gpg
+  return hex == "BA1816EF8E75005FCF5E27A1F24AEA9FB05498B7" ||
+         hex == "DB23C56BF0F377FD02970A2A84706F31879D59CB";
+}
+
+std::vector<std::string> gpg_validsig_fingerprints(const std::string& status) {
+  std::vector<std::string> out;
+  std::istringstream in(status);
+  std::string line;
+  while (std::getline(in, line)) {
+    if (!line.empty() && line.back() == '\r') {
+      line.pop_back();
+    }
+    const std::string tag = "[GNUPG:] VALIDSIG ";
+    if (line.rfind(tag, 0) != 0) {
+      continue;
+    }
+    std::string rest = line.substr(tag.size());
+    const auto sp = rest.find(' ');
+    if (sp != std::string::npos) {
+      rest = rest.substr(0, sp);
+    }
+    if (rest.size() >= 40) {
+      out.push_back(rest);
+    }
+  }
+  return out;
+}
+
+bool inrelease_sha256(const std::string& inrelease, const std::string& relative_path, std::string* hex,
+                      long long* size) {
+  bool in_sha = false;
+  std::istringstream in(inrelease);
+  std::string line;
+  while (std::getline(in, line)) {
+    if (!line.empty() && line.back() == '\r') {
+      line.pop_back();
+    }
+    if (!in_sha) {
+      if (line == "SHA256:") {
+        in_sha = true;
+      }
+      continue;
+    }
+    if (line.empty()) {
+      break;
+    }
+    if (line[0] != ' ') {
+      break;
+    }
+    std::istringstream row(trim_copy(line));
+    std::string hash;
+    std::string bytes;
+    std::string path;
+    if (!(row >> hash >> bytes >> path)) {
+      continue;
+    }
+    if (path != relative_path || hash.size() != 64) {
+      continue;
+    }
+    char* end = nullptr;
+    const long long n = std::strtoll(bytes.c_str(), &end, 10);
+    if (end == bytes.c_str() || n < 0) {
+      continue;
+    }
+    if (hex != nullptr) {
+      *hex = hash;
+    }
+    if (size != nullptr) {
+      *size = n;
+    }
+    return true;
+  }
+  return false;
+}
+
+bool packages_record(const std::string& packages_text, const std::string& package, std::string* sha256,
+                     long long* size, std::string* filename, std::string* maintainer,
+                     std::string* architecture) {
+  std::istringstream in(packages_text);
+  std::string line;
+  std::string cur_pkg;
+  std::string cur_arch;
+  std::string cur_sha;
+  std::string cur_file;
+  std::string cur_maint;
+  long long cur_size = -1;
+  bool in_stanza = false;
+  auto finish = [&]() {
+    if (!in_stanza) {
+      return false;
+    }
+    in_stanza = false;
+    if (cur_pkg == package && (cur_arch == "amd64" || cur_arch == "all") && cur_sha.size() == 64 &&
+        cur_size >= 0 && !cur_file.empty()) {
+      if (sha256 != nullptr) {
+        *sha256 = cur_sha;
+      }
+      if (size != nullptr) {
+        *size = cur_size;
+      }
+      if (filename != nullptr) {
+        *filename = cur_file;
+      }
+      if (maintainer != nullptr) {
+        *maintainer = cur_maint;
+      }
+      if (architecture != nullptr) {
+        *architecture = cur_arch;
+      }
+      return true;
+    }
+    cur_pkg.clear();
+    cur_arch.clear();
+    cur_sha.clear();
+    cur_file.clear();
+    cur_maint.clear();
+    cur_size = -1;
+    return false;
+  };
+  while (std::getline(in, line)) {
+    if (!line.empty() && line.back() == '\r') {
+      line.pop_back();
+    }
+    if (line.empty()) {
+      if (finish()) {
+        return true;
+      }
+      continue;
+    }
+    const auto colon = line.find(':');
+    if (colon == std::string::npos) {
+      continue;
+    }
+    const std::string key = line.substr(0, colon);
+    const std::string value = trim_copy(line.substr(colon + 1));
+    if (key == "Package") {
+      if (in_stanza && finish()) {
+        return true;
+      }
+      cur_pkg = value;
+      in_stanza = true;
+    } else if (key == "Architecture") {
+      cur_arch = value;
+    } else if (key == "SHA256") {
+      cur_sha = value;
+    } else if (key == "Size") {
+      char* end = nullptr;
+      cur_size = std::strtoll(value.c_str(), &end, 10);
+      if (end == value.c_str()) {
+        cur_size = -1;
+      }
+    } else if (key == "Filename") {
+      cur_file = value;
+    } else if (key == "Maintainer") {
+      cur_maint = value;
+    }
+  }
+  return finish();
+}
+
+bool deb_control_ok(const std::string& package, const std::string& maintainer,
+                    const std::string& architecture, const std::vector<std::string>& expected_packages,
+                    const std::string& maintainer_substring, std::string* error) {
+  if (!valid_package_name(package)) {
+    if (error != nullptr) {
+      *error = "The downloaded package has an unexpected name.";
+    }
+    return false;
+  }
+  bool name_ok = false;
+  for (const auto& expected : expected_packages) {
+    if (expected == package) {
+      name_ok = true;
+    }
+  }
+  if (!name_ok) {
+    if (error != nullptr) {
+      *error = "The downloaded package is " + package + ", which is not the package in the catalog.";
+    }
+    return false;
+  }
+  if (maintainer_substring.empty() || maintainer.find(maintainer_substring) == std::string::npos) {
+    if (error != nullptr) {
+      *error = "The downloaded package is not from the expected publisher.";
+    }
+    return false;
+  }
+  if (architecture != "amd64" && architecture != "all") {
+    if (error != nullptr) {
+      *error = "The downloaded package is for " + architecture + ", not this computer.";
+    }
+    return false;
+  }
+  return true;
+}
+
+std::string apt_pin_text(const std::string& origin, const std::string& codename,
+                         const std::vector<std::string>& packages) {
+  if (!safe_pin_token(origin, true) || !safe_pin_token(codename, false) || packages.empty()) {
+    return {};
+  }
+  for (const auto& pkg : packages) {
+    if (!valid_package_name(pkg)) {
+      return {};
+    }
+  }
+  std::string names = join(packages, " ");
+  std::string out;
+  out += "Explanation: Limit this repository to its own packages so it cannot replace Devuan packages.\n";
+  out += "Package: *\n";
+  out += "Pin: release o=" + origin + ", n=" + codename + "\n";
+  out += "Pin-Priority: -1\n";
+  out += "\n";
+  out += "Explanation: Allow the packages this repository is meant to provide.\n";
+  out += "Package: " + names + "\n";
+  out += "Pin: release o=" + origin + ", n=" + codename + "\n";
+  out += "Pin-Priority: 500\n";
+  return out;
+}
+
+std::string preferences_path_for(const std::string& repo_id) {
+  if (!valid_app_id(repo_id)) {
+    return {};
+  }
+  return "/etc/apt/preferences.d/lcos-sc-" + repo_id + ".pref";
+}
+
+bool valid_preferences_path(const std::string& path) {
+  const std::string prefix = "/etc/apt/preferences.d/lcos-sc-";
+  const std::string suffix = ".pref";
+  if (path.rfind(prefix, 0) != 0 || path.size() <= prefix.size() + suffix.size()) {
+    return false;
+  }
+  if (path.compare(path.size() - suffix.size(), suffix.size(), suffix) != 0) {
+    return false;
+  }
+  const std::string id = path.substr(prefix.size(), path.size() - prefix.size() - suffix.size());
+  return valid_app_id(id) && path == preferences_path_for(id);
+}
+
+bool valid_apt_list_path(const std::string& path) {
+  const std::string prefix = "/etc/apt/sources.list.d/";
+  const std::string suffix = ".list";
+  if (path.rfind(prefix, 0) != 0) {
+    return false;
+  }
+  const std::string name = path.substr(prefix.size());
+  if (name.size() <= suffix.size() || name.size() > 160 || name.find('/') != std::string::npos ||
+      name.find("..") != std::string::npos) {
+    return false;
+  }
+  if (name.compare(name.size() - suffix.size(), suffix.size(), suffix) != 0) {
+    return false;
+  }
+  const std::string base = name.substr(0, name.size() - suffix.size());
+  if (base.empty() || base[0] == '.') {
+    return false;
+  }
+  for (unsigned char c : base) {
+    if (!(std::isalnum(c) || c == '.' || c == '_' || c == '-' || c == '+')) {
+      return false;
+    }
+  }
+  return true;
 }
 
 }  // namespace sc

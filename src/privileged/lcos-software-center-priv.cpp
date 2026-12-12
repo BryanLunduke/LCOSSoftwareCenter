@@ -23,9 +23,14 @@
 
 #include <glib.h>
 
+#include <cctype>
 #include <cerrno>
+#include <clocale>
+#include <csignal>
 #include <cstdio>
+#include <cstdlib>
 #include <cstring>
+#include <sstream>
 #include <string>
 #include <unistd.h>
 #include <vector>
@@ -35,6 +40,31 @@
 
 namespace lcos {
 namespace sc {
+
+volatile sig_atomic_t g_cancel = 0;
+volatile sig_atomic_t g_dpkg_started = 0;
+
+extern "C" void lcos_sc_on_term(int) {
+  if (!g_dpkg_started) {
+    g_cancel = 1;
+  }
+}
+
+void install_helper_signals() {
+  ::signal(SIGTERM, lcos_sc_on_term);
+  ::signal(SIGINT, lcos_sc_on_term);
+  ::signal(SIGPIPE, SIG_IGN);
+}
+
+bool stop_requested() {
+  if (g_dpkg_started) {
+    return false;
+  }
+  if (g_cancel) {
+    return true;
+  }
+  return ::getppid() == 1;
+}
 
 void emit_raw(const std::string& line) {
   std::fputs(line.c_str(), stdout);
@@ -121,6 +151,13 @@ std::string last_useful_line(const std::string& log) {
 }
 
 std::string apt_failure(const CommandOutput& result) {
+  if (result.spawn_error == "Cancelled.") {
+    return result.spawn_error;
+  }
+  const std::string net = repository_fetch_error(result.out);
+  if (!net.empty()) {
+    return net;
+  }
   if (!result.spawn_error.empty()) {
     return result.spawn_error;
   }
@@ -147,6 +184,12 @@ std::vector<std::string> with_apt_options(const std::vector<std::string>& argv) 
       "Dpkg::Options::=--force-confold",
       "-o",
       "APT::Get::Assume-Yes=true",
+      "-o",
+      "Acquire::http::Timeout=30",
+      "-o",
+      "Acquire::https::Timeout=30",
+      "-o",
+      "Acquire::Retries=1",
   };
   for (size_t i = 1; i < argv.size(); ++i) {
     out.push_back(argv[i]);
@@ -157,9 +200,19 @@ std::vector<std::string> with_apt_options(const std::vector<std::string>& argv) 
 CommandOutput run_apt(const std::vector<std::string>& argv, bool stream, int step, int total) {
   StreamOptions opt;
   opt.apt_status_fd = true;
+  opt.should_stop = [] { return stop_requested(); };
   const bool simulate = has_arg(argv, "-s");
   opt.timeout_sec = simulate ? 180 : 2700;
   StreamHandlers handlers;
+  handlers.on_status = [](const std::string& line) {
+    if (g_dpkg_started) {
+      return;
+    }
+    if (line.rfind("pmstatus", 0) == 0) {
+      g_dpkg_started = 1;
+      emit_raw("PHASE dpkg");
+    }
+  };
   if (stream) {
     emit_log("# " + shell_quote_argv(argv));
     handlers.on_log = [](const std::string& line) { emit_log(line); };
@@ -293,10 +346,49 @@ bool write_file_atomic(const std::string& path, const std::string& contents, std
   return true;
 }
 
+std::string header_location(const std::string& headers) {
+  std::string found;
+  std::istringstream in(headers);
+  std::string line;
+  while (std::getline(in, line)) {
+    if (!line.empty() && line.back() == '\r') {
+      line.pop_back();
+    }
+    std::string lower = line;
+    for (char& c : lower) {
+      c = static_cast<char>(std::tolower(static_cast<unsigned char>(c)));
+    }
+    const std::string key = "location:";
+    if (lower.rfind(key, 0) == 0) {
+      found = line.substr(key.size());
+      while (!found.empty() && (found.front() == ' ' || found.front() == '\t')) {
+        found.erase(found.begin());
+      }
+    }
+  }
+  return found;
+}
+
+std::string redirect_target(const std::string& current, const std::string& location) {
+  if (location.rfind("https://", 0) == 0) {
+    return location;
+  }
+  if (location.empty() || location[0] != '/') {
+    return {};
+  }
+  const auto scheme = current.find("://");
+  if (scheme == std::string::npos) {
+    return {};
+  }
+  const auto path = current.find('/', scheme + 3);
+  const std::string origin = path == std::string::npos ? current : current.substr(0, path);
+  return origin + location;
+}
+
 bool download(const std::string& url, const std::string& dest, long max_bytes, int timeout_sec,
-              std::string* error) {
-  if (!valid_https_url(url)) {
-    *error = "The catalog URL is not a plain https address.";
+              const std::vector<std::string>& hosts, std::string* error) {
+  if (!url_host_allowed(url, hosts)) {
+    *error = "The catalog URL is not an allowed https address.";
     return false;
   }
   const auto slash = dest.rfind('/');
@@ -305,58 +397,268 @@ bool download(const std::string& url, const std::string& dest, long max_bytes, i
     return false;
   }
   g_mkdir_with_parents(dest.substr(0, slash).c_str(), 0755);
-  const std::string tmp = dest + ".partial";
-  ::unlink(tmp.c_str());
-  std::vector<std::string> argv = {
-      "curl",
-      "--proto",
-      "=https",
-      "--proto-redir",
-      "=https",
-      "--tlsv1.2",
-      "--fail",
-      "--location",
-      "--silent",
-      "--show-error",
-      "--retry",
-      "3",
-      "--retry-delay",
-      "2",
-      "--max-time",
-      std::to_string(timeout_sec),
-      "--max-filesize",
-      std::to_string(max_bytes),
-      "--output",
-      tmp,
-      url,
-  };
-  emit_log("Downloading " + url);
-  StreamOptions opt;
-  opt.timeout_sec = timeout_sec + 30;
-  const CommandOutput result =
-      stream_command(argv, opt, StreamHandlers{[](const std::string& line) { emit_log(line); }, {}});
-  struct stat st;
-  if (result.code != 0 || result.spawn_error.size() != 0 || ::lstat(tmp.c_str(), &st) != 0 ||
-      !S_ISREG(st.st_mode) || st.st_size <= 0 || st.st_size > max_bytes) {
-    ::unlink(tmp.c_str());
-    *error = "Could not download from " + host_of(url) + ".";
-    if (!result.spawn_error.empty()) {
-      *error += " " + result.spawn_error;
-    } else {
-      const std::string line = last_useful_line(result.out);
-      if (!line.empty()) {
-        *error += " " + line;
-      }
+  std::string current = url;
+  for (int hop = 0; hop < 5; ++hop) {
+    if (stop_requested()) {
+      *error = "Cancelled.";
+      return false;
     }
-    return false;
-  }
-  if (::rename(tmp.c_str(), dest.c_str()) != 0) {
+    if (!url_host_allowed(current, hosts)) {
+      *error = "The download was redirected away from the expected site.";
+      return false;
+    }
+    const std::string tmp = dest + ".partial";
+    const std::string hdr = dest + ".headers";
     ::unlink(tmp.c_str());
-    *error = "Could not store the download.";
+    ::unlink(hdr.c_str());
+    std::vector<std::string> argv = {
+        "curl",
+        "--proto",
+        "=https",
+        "--proto-redir",
+        "=https",
+        "--tlsv1.2",
+        "--silent",
+        "--show-error",
+        "--retry",
+        "2",
+        "--retry-delay",
+        "1",
+        "--max-redirs",
+        "0",
+        "--max-time",
+        std::to_string(timeout_sec),
+        "--max-filesize",
+        std::to_string(max_bytes),
+        "--dump-header",
+        hdr,
+        "--output",
+        tmp,
+        "--write-out",
+        "%{http_code}",
+        current,
+    };
+    emit_log("Downloading " + current);
+    CaptureOptions cap;
+    cap.c_locale = true;
+    cap.timeout_sec = timeout_sec + 20;
+    const CommandOutput result = capture_command(argv, cap);
+    if (result.spawn_error == "Cancelled." || stop_requested()) {
+      ::unlink(tmp.c_str());
+      ::unlink(hdr.c_str());
+      *error = "Cancelled.";
+      return false;
+    }
+    const std::string code = result.out;
+    const bool redirect = code == "301" || code == "302" || code == "303" || code == "307" || code == "308";
+    if (redirect) {
+      std::string headers;
+      const int fd = ::open(hdr.c_str(), O_RDONLY | O_NOFOLLOW);
+      if (fd >= 0) {
+        char buf[2048];
+        const ssize_t n = ::read(fd, buf, sizeof buf);
+        ::close(fd);
+        if (n > 0) {
+          headers.assign(buf, buf + n);
+        }
+      }
+      ::unlink(tmp.c_str());
+      ::unlink(hdr.c_str());
+      const std::string next = redirect_target(current, header_location(headers));
+      if (!url_host_allowed(next, hosts)) {
+        *error = "The download was redirected away from the expected site.";
+        return false;
+      }
+      current = next;
+      continue;
+    }
+    struct stat st;
+    const bool body_ok = result.code == 0 && result.spawn_error.empty() && code == "200" &&
+                         ::lstat(tmp.c_str(), &st) == 0 && S_ISREG(st.st_mode) && !S_ISLNK(st.st_mode) &&
+                         st.st_size > 0 && st.st_size <= max_bytes;
+    ::unlink(hdr.c_str());
+    if (!body_ok) {
+      ::unlink(tmp.c_str());
+      *error = "Could not download from " + host_of(current) + ".";
+      if (!result.spawn_error.empty()) {
+        *error += " " + result.spawn_error;
+      } else if (!result.err.empty()) {
+        *error += " " + last_useful_line(result.err);
+      } else if (!code.empty() && code != "200") {
+        *error += " HTTP " + code;
+      }
+      return false;
+    }
+    if (::rename(tmp.c_str(), dest.c_str()) != 0) {
+      ::unlink(tmp.c_str());
+      *error = "Could not store the download.";
+      return false;
+    }
+    ::chmod(dest.c_str(), 0644);
+    emit_log("Saved " + dest);
+    return true;
+  }
+  *error = "The download was redirected too many times.";
+  return false;
+}
+
+std::string file_sha256(const std::string& path, std::string* error) {
+  const CommandOutput got = capture_command({"/usr/bin/sha256sum", "--", path});
+  if (got.code != 0 || got.out.size() < 64) {
+    *error = "Could not hash the download.";
+    return {};
+  }
+  const std::string hex = got.out.substr(0, 64);
+  for (unsigned char c : hex) {
+    if (!std::isxdigit(c)) {
+      *error = "Could not hash the download.";
+      return {};
+    }
+  }
+  return hex;
+}
+
+bool sha_equal(std::string a, std::string b) {
+  if (a.size() != b.size()) {
     return false;
   }
-  ::chmod(dest.c_str(), 0644);
-  emit_log("Saved " + dest);
+  for (size_t i = 0; i < a.size(); ++i) {
+    const auto ca = static_cast<unsigned char>(a[i]);
+    const auto cb = static_cast<unsigned char>(b[i]);
+    if (std::tolower(ca) != std::tolower(cb)) {
+      return false;
+    }
+  }
+  return true;
+}
+
+// Valve publishes no separate checksum file for steam_latest.deb. The signed
+// apt InRelease (verified with the two long-lived Valve keys) names the SHA256
+// of the Packages file, and that file names the SHA256 of steam-launcher.
+// TLS is required as well, and redirects may only stay on Valve's hosts.
+bool verify_steam_deb(const std::string& deb_path, const App& app, std::string* error) {
+  const std::vector<std::string> hosts = {"steampowered.com", "steamstatic.com"};
+  const std::string key_url = "https://repo.steampowered.com/steam/archive/stable/steam.gpg";
+  const std::string release_url = "https://repo.steampowered.com/steam/dists/stable/InRelease";
+  const std::string packages_url =
+      "https://repo.steampowered.com/steam/dists/stable/steam/binary-amd64/Packages";
+  const std::string key_path = std::string(kCacheDir) + "/steam.gpg";
+  const std::string release_path = std::string(kCacheDir) + "/steam-InRelease";
+  const std::string packages_path = std::string(kCacheDir) + "/steam-Packages";
+  if (!download(key_url, key_path, 1024L * 1024L, 60, hosts, error)) {
+    return false;
+  }
+  if (!download(release_url, release_path, 2L * 1024L * 1024L, 60, hosts, error)) {
+    return false;
+  }
+  const CommandOutput gpg = capture_command({"gpgv", "--status-fd", "1", "--keyring", key_path, release_path});
+  const std::vector<std::string> sigs = gpg_validsig_fingerprints(gpg.out);
+  if (gpg.code != 0 || sigs.empty()) {
+    *error = "Valve's package index signature could not be checked.";
+    return false;
+  }
+  for (const auto& sig : sigs) {
+    if (!valve_fingerprint_trusted(sig)) {
+      *error = "Valve's package index was signed by an unexpected key.";
+      return false;
+    }
+  }
+  std::string release;
+  {
+    const int fd = ::open(release_path.c_str(), O_RDONLY | O_NOFOLLOW);
+    if (fd < 0) {
+      *error = "Valve's package index could not be read.";
+      return false;
+    }
+    char buf[65536];
+    const ssize_t n = ::read(fd, buf, sizeof buf);
+    ::close(fd);
+    if (n <= 0) {
+      *error = "Valve's package index could not be read.";
+      return false;
+    }
+    release.assign(buf, buf + n);
+  }
+  std::string listed_sha;
+  long long listed_size = 0;
+  if (!inrelease_sha256(release, "steam/binary-amd64/Packages", &listed_sha, &listed_size)) {
+    *error = "Valve's package index does not name the amd64 package list.";
+    return false;
+  }
+  if (!download(packages_url, packages_path, 2L * 1024L * 1024L, 60, hosts, error)) {
+    return false;
+  }
+  std::string packages_hash_error;
+  const std::string got_sha = file_sha256(packages_path, &packages_hash_error);
+  if (got_sha.empty() || !sha_equal(got_sha, listed_sha)) {
+    *error = packages_hash_error.empty() ? "Valve's package list does not match the signed index."
+                                        : packages_hash_error;
+    return false;
+  }
+  std::string packages;
+  {
+    const int fd = ::open(packages_path.c_str(), O_RDONLY | O_NOFOLLOW);
+    if (fd < 0) {
+      *error = "Valve's package list could not be read.";
+      return false;
+    }
+    std::string text;
+    char buf[4096];
+    while (true) {
+      const ssize_t n = ::read(fd, buf, sizeof buf);
+      if (n < 0) {
+        if (errno == EINTR) {
+          continue;
+        }
+        ::close(fd);
+        *error = "Valve's package list could not be read.";
+        return false;
+      }
+      if (n == 0) {
+        break;
+      }
+      text.append(buf, buf + n);
+    }
+    ::close(fd);
+    packages = std::move(text);
+  }
+  std::string sha;
+  long long size = 0;
+  std::string filename;
+  std::string maintainer;
+  std::string arch;
+  if (!packages_record(packages, "steam-launcher", &sha, &size, &filename, &maintainer, &arch)) {
+    *error = "Valve's package list has no steam-launcher entry.";
+    return false;
+  }
+  std::string deb_error;
+  const std::string deb_sha = file_sha256(deb_path, &deb_error);
+  struct stat st;
+  if (deb_sha.empty() || !sha_equal(deb_sha, sha) || ::lstat(deb_path.c_str(), &st) != 0 ||
+      st.st_size != size) {
+    *error = deb_error.empty() ? "The downloaded Steam package does not match Valve's signed checksum."
+                              : deb_error;
+    return false;
+  }
+  auto one_field = [&](const char* name) {
+    const CommandOutput got = capture_command({"dpkg-deb", "-f", deb_path, name});
+    std::string value = got.out;
+    while (!value.empty() && (value.back() == '\n' || value.back() == '\r' || value.back() == ' ')) {
+      value.pop_back();
+    }
+    return got.code == 0 ? value : std::string();
+  };
+  const std::string pkg = one_field("Package");
+  const std::string who = one_field("Maintainer");
+  const std::string deb_arch = one_field("Architecture");
+  if (who != maintainer || deb_arch != arch) {
+    *error = "The downloaded package does not match Valve's package index.";
+    return false;
+  }
+  if (!deb_control_ok(pkg, who, deb_arch, app.packages, "Valve", error)) {
+    return false;
+  }
+  emit_log("Steam package matches Valve's signed index (" + filename + ").");
   return true;
 }
 
@@ -383,39 +685,54 @@ bool deb_name_matches(const std::string& path, const App& app, std::string* erro
   return false;
 }
 
-bool root_catalog(const std::string& path, std::string* error) {
-  struct stat st;
-  if (::lstat(path.c_str(), &st) != 0) {
-    *error = "The software catalog is missing.";
-    return false;
+bool parents_trusted(const std::string& file, std::string* error) {
+  std::string dir = file;
+  while (true) {
+    const auto slash = dir.rfind('/');
+    if (slash == std::string::npos || slash == 0) {
+      break;
+    }
+    dir = dir.substr(0, slash);
+    struct stat st;
+    if (::lstat(dir.c_str(), &st) != 0) {
+      *error = "The software catalog directory could not be checked.";
+      return false;
+    }
+    if (!directory_metadata_trusted(S_ISLNK(st.st_mode), S_ISDIR(st.st_mode), st.st_uid, st.st_mode)) {
+      *error =
+          "The software catalog must sit in directories owned by root and not writable by other users.";
+      return false;
+    }
+    if (dir == "/usr" || dir == "/usr/local") {
+      return true;
+    }
   }
-  if (S_ISLNK(st.st_mode) || !S_ISREG(st.st_mode)) {
-    *error = "The software catalog must be a regular file owned by root.";
-    return false;
-  }
-  if (st.st_uid != 0 || (st.st_mode & (S_IWGRP | S_IWOTH)) != 0) {
-    *error = "The software catalog must be owned by root and not writable by other users.";
-    return false;
-  }
-  return true;
+  *error = "The software catalog must sit under /usr.";
+  return false;
 }
 
 std::string find_catalog(std::string* error) {
+  // The root helper never reads a build-tree catalog. That file is owned by
+  // the user who compiled it, so trusting it would let that user choose the
+  // packages and URLs the helper fetches.
   const std::string installed = std::string(LCOS_SC_DATADIR) + "/catalog.ini";
-  if (g_file_test(installed.c_str(), G_FILE_TEST_EXISTS)) {
-    if (!root_catalog(installed, error)) {
-      return {};
-    }
-    return installed;
+  if (!catalog_path_is_system(installed)) {
+    *error = "The software catalog is not in a system directory.";
+    return {};
   }
-  const std::string source = std::string(LCOS_SC_SOURCE_DATADIR) + "/catalog.ini";
   struct stat st;
-  if (::lstat(source.c_str(), &st) != 0 || S_ISLNK(st.st_mode) || !S_ISREG(st.st_mode)) {
+  if (::lstat(installed.c_str(), &st) != 0) {
     *error = "The software catalog is missing.";
     return {};
   }
-  emit_log("Using the build-tree catalog.");
-  return source;
+  if (!catalog_metadata_trusted(installed, S_ISLNK(st.st_mode), S_ISREG(st.st_mode), st.st_uid, st.st_mode,
+                                error)) {
+    return {};
+  }
+  if (!parents_trusted(installed, error)) {
+    return {};
+  }
+  return installed;
 }
 
 bool packages_ok(const App& app, std::string* error) {
@@ -446,10 +763,15 @@ bool execute_fetch(const std::vector<std::string>& argv, const App& app, const C
   const std::string& dest = argv[2];
   if (app.source == SourceType::VendorDeb && url == app.deb_url &&
       valid_cache_deb_path(dest, app.id)) {
-    if (!download(url, dest, 512L * 1024L * 1024L, 1800, error)) {
+    const std::vector<std::string> hosts = {"steampowered.com", "steamstatic.com"};
+    if (!url_host_allowed(url, hosts)) {
+      *error = "The package URL is not on a Valve site.";
       return false;
     }
-    if (!deb_name_matches(dest, app, error)) {
+    if (!download(url, dest, 512L * 1024L * 1024L, 1800, hosts, error)) {
+      return false;
+    }
+    if (!deb_name_matches(dest, app, error) || !verify_steam_deb(dest, app, error)) {
       ::unlink(dest.c_str());
       return false;
     }
@@ -459,7 +781,8 @@ bool execute_fetch(const std::vector<std::string>& argv, const App& app, const C
     const Repo* repo = catalog.repo(app.repo_id);
     if (repo != nullptr && url == repo->key_url && dest == repo->signed_by &&
         valid_keyring_path(dest)) {
-      if (!download(url, dest, 2L * 1024L * 1024L, 120, error)) {
+      const std::vector<std::string> hosts = {host_of(url)};
+      if (!download(url, dest, 2L * 1024L * 1024L, 120, hosts, error)) {
         return false;
       }
       if (!looks_like_key(dest)) {
@@ -515,75 +838,217 @@ bool execute_sources(const std::vector<std::string>& argv, const Catalog& catalo
   return true;
 }
 
-bool execute_apt(const std::vector<std::string>& argv, const App& app, int step, int total,
-                 std::string* error) {
-  if (has_arg(argv, "purge") || has_arg(argv, "--purge")) {
-    *error = "The Software Center never purges a package.";
+bool run_update(int step, int total, std::string* error) {
+  const CommandOutput result = run_apt({"apt-get", "update"}, true, step, total);
+  if (result.spawn_error == "Cancelled.") {
+    *error = result.spawn_error;
     return false;
   }
-  if (has_arg(argv, "update")) {
-    return run_live_apt({"apt-get", "update"}, step, total, error);
+  const std::string net = repository_fetch_error(result.out);
+  if (!net.empty()) {
+    *error = net;
+    return false;
   }
-  if (has_arg(argv, "autoremove")) {
-    std::vector<std::string> sim = {"apt-get", "-s", "autoremove"};
-    const CommandOutput preview = run_apt(sim, false, step, total);
-    if (preview.code != 0 || !preview.spawn_error.empty()) {
-      emit_log("Skipped cleanup; apt could not say what it would remove.");
-      return true;
-    }
-    std::string why;
-    if (!refuse_removals(preview.out, &why)) {
-      emit_log("Skipped cleanup because it would remove packages the system needs.");
-      emit_log(why);
-      return true;
-    }
-    return run_live_apt({"apt-get", "autoremove", "-y"}, step, total, error);
+  if (!result.spawn_error.empty() || result.code != 0) {
+    *error = apt_failure(result);
+    return false;
   }
-  if (has_arg(argv, "remove")) {
-    if (!check_remove(app.packages, error)) {
+  return true;
+}
+
+bool run_autoremove(int step, int total, std::string* error) {
+  const CommandOutput preview = run_apt({"apt-get", "-s", "autoremove"}, false, step, total);
+  if (preview.spawn_error == "Cancelled.") {
+    *error = preview.spawn_error;
+    return false;
+  }
+  if (preview.code != 0 || !preview.spawn_error.empty()) {
+    emit_log("Skipped cleanup; apt could not say what it would remove.");
+    return true;
+  }
+  std::string why;
+  if (!refuse_removals(preview.out, &why)) {
+    emit_log("Skipped cleanup because it would remove packages the system needs.");
+    emit_log(why);
+    return true;
+  }
+  const std::vector<std::string> extra = parse_removed_packages(preview.out);
+  if (extra.empty()) {
+    emit_log("No unused packages to remove.");
+    return true;
+  }
+  emit_log("Removing unused packages: " + join(extra, ", "));
+  return run_live_apt({"apt-get", "autoremove", "-y"}, step, total, error);
+}
+
+bool run_install(const App& app, bool from_deb, int step, int total, std::string* error) {
+  std::vector<std::string> targets = app.packages;
+  if (from_deb) {
+    if (app.source != SourceType::VendorDeb) {
+      *error = "This program is not installed from a downloaded package.";
       return false;
     }
-    if (has_arg(argv, "-s")) {
-      emit_log("Nothing essential, required or protected would be removed.");
-      return true;
-    }
-    std::vector<std::string> live = {"apt-get", "remove", "-y"};
-    live.insert(live.end(), app.packages.begin(), app.packages.end());
-    return run_live_apt(live, step, total, error);
-  }
-  if (has_arg(argv, "install")) {
-    std::vector<std::string> targets = app.packages;
     const std::string deb = cache_deb_path(app.id);
-    bool uses_deb = false;
-    for (const auto& arg : argv) {
-      if (arg == deb) {
-        uses_deb = true;
-      } else if (!arg.empty() && arg[0] == '/' && arg != deb) {
-        *error = "Refusing to install an unexpected file.";
-        return false;
-      }
-    }
-    if (uses_deb) {
-      if (app.source != SourceType::VendorDeb) {
-        *error = "This program is not installed from a downloaded package.";
-        return false;
-      }
-      std::string name_error;
-      if (!deb_name_matches(deb, app, &name_error)) {
-        *error = name_error;
-        return false;
-      }
-      targets = {deb};
-    }
-    if (!check_install(targets, error)) {
+    std::string name_error;
+    if (!deb_name_matches(deb, app, &name_error)) {
+      *error = name_error;
       return false;
     }
-    std::vector<std::string> live = {"apt-get", "install", "-y"};
-    live.insert(live.end(), targets.begin(), targets.end());
-    return run_live_apt(live, step, total, error);
+    targets = {deb};
   }
-  *error = "Refusing an unexpected apt-get action.";
-  return false;
+  if (!check_install(targets, error)) {
+    return false;
+  }
+  std::vector<std::string> live = {"apt-get", "install", "-y"};
+  live.insert(live.end(), targets.begin(), targets.end());
+  return run_live_apt(live, step, total, error);
+}
+
+bool run_remove(const App& app, int step, int total, std::string* error) {
+  if (!check_remove(app.packages, error)) {
+    return false;
+  }
+  std::vector<std::string> live = {"apt-get", "remove", "-y"};
+  live.insert(live.end(), app.packages.begin(), app.packages.end());
+  return run_live_apt(live, step, total, error);
+}
+
+bool run_configure(std::string* error) {
+  g_dpkg_started = 1;
+  emit_raw("PHASE dpkg");
+  emit_log("dpkg --configure -a");
+  StreamOptions opt;
+  opt.timeout_sec = 2700;
+  StreamHandlers handlers;
+  handlers.on_log = [](const std::string& line) { emit_log(line); };
+  const CommandOutput result = stream_command({"dpkg", "--configure", "-a"}, opt, handlers);
+  if (!result.spawn_error.empty() || result.code != 0) {
+    *error = result.spawn_error.empty() ? "dpkg could not finish configuring packages." : result.spawn_error;
+    if (result.spawn_error.empty()) {
+      const std::string line = last_useful_line(result.out);
+      if (!line.empty()) {
+        *error = line;
+      }
+    }
+    return false;
+  }
+  return true;
+}
+
+bool file_owned_by(const std::string& path, std::string* owner) {
+  const CommandOutput got = capture_command({"dpkg-query", "-S", path});
+  if (got.code != 0 || got.out.empty()) {
+    return false;
+  }
+  std::string line = got.out;
+  const auto nl = line.find('\n');
+  if (nl != std::string::npos) {
+    line = line.substr(0, nl);
+  }
+  const auto colon = line.rfind(": ");
+  if (colon == std::string::npos) {
+    return false;
+  }
+  std::string name = line.substr(0, colon);
+  const auto arch = name.find(':');
+  if (arch != std::string::npos) {
+    name = name.substr(0, arch);
+  }
+  *owner = name;
+  return valid_package_name(name);
+}
+
+bool drop_one(const std::string& path, bool (*valid)(const std::string&), const App& app) {
+  if (path.empty()) {
+    return true;
+  }
+  if (valid == nullptr || !valid(path)) {
+    emit_log("Refusing to remove an unexpected path.");
+    return false;
+  }
+  struct stat st;
+  if (::lstat(path.c_str(), &st) != 0) {
+    emit_log("Already gone: " + path);
+    return true;
+  }
+  if (S_ISLNK(st.st_mode) || !S_ISREG(st.st_mode)) {
+    emit_log("Left in place (not a regular file): " + path);
+    return true;
+  }
+  std::string owner;
+  if (file_owned_by(path, &owner)) {
+    bool ours = false;
+    for (const auto& pkg : app.packages) {
+      if (pkg == owner) {
+        ours = true;
+      }
+    }
+    if (!ours) {
+      emit_log("Left " + path + " in place; it belongs to " + owner + ".");
+      return true;
+    }
+  }
+  if (::unlink(path.c_str()) != 0) {
+    emit_log("Could not remove " + path + ".");
+    return false;
+  }
+  emit_log("Removed " + path);
+  return true;
+}
+
+bool execute_pin(const Catalog& catalog, const std::string& repo_id, std::string* error) {
+  const Repo* repo = catalog.repo(repo_id);
+  if (repo == nullptr) {
+    *error = "The catalog names an unknown repository.";
+    return false;
+  }
+  const std::string path = preferences_path_for(repo->id);
+  if (!valid_preferences_path(path)) {
+    *error = "The catalog pin path is not valid.";
+    return false;
+  }
+  const std::string text = apt_pin_text(repo->origin, repo->suites, repo->pin_packages);
+  if (text.empty()) {
+    *error = "The catalog pin is not valid.";
+    return false;
+  }
+  g_mkdir_with_parents("/etc/apt/preferences.d", 0755);
+  if (!write_file_atomic(path, text, error)) {
+    return false;
+  }
+  emit_log("Wrote " + path);
+  return true;
+}
+
+bool execute_drop(const App& app, const Catalog& catalog, std::string* error) {
+  bool ok = true;
+  if (app.source == SourceType::VendorRepo) {
+    const Repo* repo = catalog.repo(app.repo_id);
+    if (repo == nullptr || repo->preconfigured) {
+      emit_log("The repository ships with LCOS and was left in place.");
+      return true;
+    }
+    ok = drop_one(repo->sources_path, valid_sources_path, app) && ok;
+    ok = drop_one(repo->signed_by, valid_keyring_path, app) && ok;
+    ok = drop_one(preferences_path_for(repo->id), valid_preferences_path, app) && ok;
+  } else if (app.source == SourceType::VendorDeb) {
+    if (!app.adds_repo.empty()) {
+      const bool list = valid_apt_list_path(app.adds_repo);
+      const bool sources = valid_sources_path(app.adds_repo);
+      if (!list && !sources) {
+        *error = "The catalog repository path is not valid.";
+        return false;
+      }
+      ok = drop_one(app.adds_repo, list ? valid_apt_list_path : valid_sources_path, app) && ok;
+    }
+    if (!app.adds_key.empty()) {
+      ok = drop_one(app.adds_key, valid_keyring_path, app) && ok;
+    }
+  }
+  if (!ok && error->empty()) {
+    *error = "Could not remove the vendor apt source.";
+  }
+  return ok;
 }
 
 int execute_plan(const Plan& plan, const App& app, const Catalog& catalog) {
@@ -593,22 +1058,56 @@ int execute_plan(const Plan& plan, const App& app, const Catalog& catalog) {
     ++index;
     emit_step(index, total, step.summary);
     emit_progress(total == 0 ? 0 : static_cast<double>(index - 1) / static_cast<double>(total));
+    if (stop_requested()) {
+      emit_error("Cancelled.");
+      return 1;
+    }
     std::string error;
     bool ok = false;
-    if (step.argv.empty()) {
-      emit_log(step.summary);
-      ok = true;
-    } else if (step.argv[0] == "apt-get") {
-      ok = execute_apt(step.argv, app, index, total, &error);
-    } else if (step.argv[0] == "lcos-sc-fetch") {
-      ok = execute_fetch(step.argv, app, catalog, &error);
-    } else if (step.argv[0] == "lcos-sc-write-sources") {
-      ok = execute_sources(step.argv, catalog, &error);
-    } else if (step.argv[0] == "dpkg") {
-      error = "The Software Center does not enable another processor architecture. "
-              "Steam asks for its 32-bit libraries itself, the first time it starts.";
-    } else {
-      error = "Internal error: unknown action.";
+    switch (step.kind) {
+      case StepKind::Note:
+        emit_log(step.summary);
+        ok = true;
+        break;
+      case StepKind::AptUpdate:
+        ok = run_update(index, total, &error);
+        break;
+      case StepKind::AptInstall:
+        ok = run_install(app, false, index, total, &error);
+        break;
+      case StepKind::AptInstallDeb:
+        ok = run_install(app, true, index, total, &error);
+        break;
+      case StepKind::AptRemoveCheck:
+        ok = check_remove(app.packages, &error);
+        if (ok) {
+          emit_log("Nothing essential, required or protected would be removed.");
+        }
+        break;
+      case StepKind::AptRemove:
+        ok = run_remove(app, index, total, &error);
+        break;
+      case StepKind::AptAutoremove:
+        ok = run_autoremove(index, total, &error);
+        break;
+      case StepKind::AptConfigure:
+        ok = run_configure(&error);
+        break;
+      case StepKind::Fetch:
+        ok = execute_fetch(step.argv, app, catalog, &error);
+        break;
+      case StepKind::WriteSources:
+        ok = execute_sources(step.argv, catalog, &error);
+        break;
+      case StepKind::WritePin:
+        ok = step.argv.size() >= 2 && execute_pin(catalog, step.argv[1], &error);
+        if (step.argv.size() < 2) {
+          error = "Internal error.";
+        }
+        break;
+      case StepKind::DropVendor:
+        ok = execute_drop(app, catalog, &error);
+        break;
     }
     if (!ok) {
       if (error.empty()) {
@@ -630,11 +1129,32 @@ int main(int argc, char* argv[]) {
   std::setvbuf(stdout, nullptr, _IOLBF, 0);
   ::setenv("LC_ALL", "C", 1);
   ::setenv("LANG", "C", 1);
+  ::setenv("LANGUAGE", "C", 1);
+  std::setlocale(LC_ALL, "C");
   ::setenv("DEBIAN_FRONTEND", "noninteractive", 1);
   ::setenv("APT_LISTCHANGES_FRONTEND", "none", 1);
   ::setenv("NEEDRESTART_MODE", "a", 1);
-  if (argc != 3 || (std::strcmp(argv[1], "install") != 0 && std::strcmp(argv[1], "remove") != 0)) {
-    std::fprintf(stderr, "usage: %s install|remove <app-id>\n", argv[0]);
+  lcos::sc::install_helper_signals();
+  const bool recover = argc == 2 && std::strcmp(argv[1], "recover") == 0;
+  const bool install = argc == 3 && std::strcmp(argv[1], "install") == 0;
+  const bool remove = (argc == 3 || argc == 4) && std::strcmp(argv[1], "remove") == 0;
+  const bool no_autoremove = argc == 4 && std::strcmp(argv[3], "no-autoremove") == 0;
+  if (recover) {
+    if (::geteuid() != 0) {
+      lcos::sc::emit_error("This program must be started as root, through pkexec.");
+      return 1;
+    }
+    std::string error;
+    lcos::sc::emit_raw("STEP 1/1 Finish configuring unpacked packages");
+    if (!lcos::sc::run_configure(&error)) {
+      lcos::sc::emit_error(error.empty() ? "dpkg could not finish configuring packages." : error);
+      return 1;
+    }
+    lcos::sc::emit_raw("OK");
+    return 0;
+  }
+  if ((!install && !remove) || (argc == 4 && !no_autoremove)) {
+    std::fprintf(stderr, "usage: %s install|remove <app-id> [no-autoremove]\n", argv[0]);
     return 2;
   }
   if (::geteuid() != 0) {
@@ -661,9 +1181,8 @@ int main(int argc, char* argv[]) {
     lcos::sc::emit_error("That program is not in the catalog.");
     return 4;
   }
-  const bool install = std::strcmp(argv[1], "install") == 0;
-  const lcos::sc::Plan plan =
-      install ? lcos::sc::plan_install(*app, catalog) : lcos::sc::plan_remove(*app);
+  const lcos::sc::Plan plan = install ? lcos::sc::plan_install(*app, catalog)
+                                      : lcos::sc::plan_remove(*app, catalog, !no_autoremove);
   if (!plan.allowed) {
     lcos::sc::emit_error(plan.refusal.empty() ? "The Software Center will not change that program."
                                               : plan.refusal);

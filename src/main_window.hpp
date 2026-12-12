@@ -16,11 +16,14 @@
 #include <gtkmm/toolbutton.h>
 
 #include <map>
+#include <memory>
 #include <string>
 #include <vector>
 
 namespace lcos {
 namespace sc {
+
+class HelperClient;
 
 class MainWindow : public Gtk::ApplicationWindow {
  public:
@@ -31,6 +34,11 @@ class MainWindow : public Gtk::ApplicationWindow {
   // Opens the install/remove confirmation for an app. With progress_preview
   // the dialog skips straight to the (frozen) progress view, for screenshots.
   void begin_transaction(const std::string& app_id, bool install, double progress_preview = -1);
+  // When only_if_needed is set, the dialog appears only if dpkg was interrupted.
+  void offer_repair(bool only_if_needed);
+
+ protected:
+  bool on_delete_event(GdkEventAny* event) override;
 
  private:
   Gtk::MenuBar* build_menu();
@@ -68,6 +76,16 @@ class MainWindow : public Gtk::ApplicationWindow {
   Gtk::Label status_left_;
   int featured_index_ = 0;
   Gtk::Box* banner_slot_ = nullptr;
+  sigc::connection search_debounce_;
+
+  struct Operation {
+    bool closed = false;
+    bool running = false;
+    bool can_cancel = true;
+    std::shared_ptr<HelperClient> client;
+    sigc::connection pulse;
+  };
+  std::shared_ptr<Operation> busy_;
 };
 
 }  // namespace sc

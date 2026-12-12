@@ -1,8 +1,10 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 
+#include "aptinfo.hpp"
 #include "process.hpp"
 #include "safety.hpp"
 
+#include <clocale>
 #include <cstdio>
 #include <string>
 
@@ -142,9 +144,156 @@ int main() {
   check(progress.kind == HelperLineKind::Progress && progress.progress > 0.49 &&
             progress.progress < 0.51,
         "progress line");
+  double fraction = -1;
+  check(parse_c_double("0.500", &fraction) && fraction > 0.49 && fraction < 0.51, "c double");
+  check(!parse_c_double("0,500", &fraction), "comma is not a decimal point");
+  const char* saved = std::setlocale(LC_NUMERIC, nullptr);
+  const std::string saved_locale = saved != nullptr ? saved : "C";
+  if (std::setlocale(LC_NUMERIC, "de_DE.UTF-8") != nullptr ||
+      std::setlocale(LC_NUMERIC, "fr_FR.UTF-8") != nullptr) {
+    const HelperLine comma = parse_helper_line("PROGRESS 0.500");
+    check(comma.kind == HelperLineKind::Progress && comma.progress > 0.49 && comma.progress < 0.51,
+          "progress ignores the numeric locale");
+    std::setlocale(LC_NUMERIC, saved_locale.c_str());
+  } else {
+    const HelperLine comma = parse_helper_line("PROGRESS 0.500");
+    check(comma.progress > 0.49 && comma.progress < 0.51, "progress fraction");
+  }
   check(parse_helper_line("LOG Reading package lists...").kind == HelperLineKind::Log, "log line");
   check(parse_helper_line("ERROR Could not get lock").kind == HelperLineKind::Error, "error line");
   check(parse_helper_line("OK").kind == HelperLineKind::Ok, "ok line");
+
+  check(catalog_path_is_system("/usr/share/lcos-software-center/catalog.ini"), "system catalog path");
+  check(catalog_path_is_system("/usr/local/share/lcos-software-center/catalog.ini"),
+        "usr-local catalog path");
+  check(!catalog_path_is_system("/agent/repos/LCOSSoftwareCenter/data/catalog.ini"),
+        "build tree catalog is not a system path");
+  check(!catalog_path_is_system("/tmp/catalog.ini"), "tmp catalog rejected");
+  check(!catalog_path_is_system("/usr/share/lcos-software-center/../../tmp/catalog.ini"),
+        "catalog path traversal rejected");
+  std::string trust_error;
+  check(catalog_metadata_trusted("/usr/share/lcos-software-center/catalog.ini", false, true, 0, 0644,
+                                 &trust_error),
+        "root-owned catalog is trusted");
+  check(!catalog_metadata_trusted("/usr/share/lcos-software-center/catalog.ini", false, true, 1000, 0644,
+                                  &trust_error),
+        "user-owned catalog is refused");
+  check(!catalog_metadata_trusted("/usr/share/lcos-software-center/catalog.ini", false, true, 0, 0666,
+                                  &trust_error),
+        "world-writable catalog is refused");
+  check(!catalog_metadata_trusted("/usr/share/lcos-software-center/catalog.ini", false, true, 0, 0664,
+                                  &trust_error),
+        "group-writable catalog is refused");
+  check(!catalog_metadata_trusted("/usr/share/lcos-software-center/catalog.ini", true, true, 0, 0644,
+                                  &trust_error),
+        "symlink catalog is refused");
+  check(!catalog_metadata_trusted("/agent/repos/LCOSSoftwareCenter/data/catalog.ini", false, true, 0, 0644,
+                                  &trust_error),
+        "root-owned build tree catalog is still refused");
+  check(directory_metadata_trusted(false, true, 0, 0755), "root directory trusted");
+  check(!directory_metadata_trusted(false, true, 0, 0777), "world-writable directory refused");
+
+  const char* kSizeSim =
+      "The following additional packages will be installed:\n"
+      "  libreoffice-core libreoffice-writer\n"
+      "The following NEW packages will be installed:\n"
+      "  libreoffice libreoffice-core libreoffice-writer\n"
+      "0 upgraded, 3 newly installed, 0 to remove and 0 not upgraded.\n"
+      "Need to get 250 MB of archives.\n"
+      "After this operation, 900 MB of additional disk space will be used.\n";
+  const AptSizeSummary sizes = parse_apt_size_summary(kSizeSim);
+  check(sizes.have_download && sizes.download_bytes == 250LL * 1000 * 1000, "download total is 250 MB");
+  check(sizes.have_disk && !sizes.disk_freed && sizes.disk_bytes == 900LL * 1000 * 1000,
+        "installed total is 900 MB");
+  const AptSizeSummary partial = parse_apt_size_summary(
+      "Need to get 518 kB/250 MB of archives.\n"
+      "After this operation, 12.4 MB disk space will be freed.\n");
+  check(partial.have_download && partial.download_bytes == 250LL * 1000 * 1000,
+        "slash form uses the full archive size");
+  check(partial.disk_freed && partial.disk_bytes > 12LL * 1000 * 1000, "freed size parsed");
+  const auto fresh = parse_apt_package_list(kSizeSim, "The following NEW packages will be installed:");
+  check(fresh.size() == 3, "new package list includes dependencies");
+
+  const std::string net = repository_fetch_error(
+      "Err:1 http://deb.devuan.org/merged excalibur InRelease\n"
+      "  Temporary failure resolving 'deb.devuan.org'\n"
+      "W: Failed to fetch http://deb.devuan.org/merged/dists/excalibur/InRelease  Temporary failure "
+      "resolving 'deb.devuan.org'\n"
+      "W: Some index files failed to download. They have been ignored, or old ones used instead.\n");
+  check(net.find("No network") != std::string::npos && net.find("Temporary failure resolving") != std::string::npos,
+        "fetch failure becomes a network message");
+  check(repository_fetch_error("Reading package lists...\n").empty(), "clean update is not a network error");
+
+  check(valve_fingerprint_trusted("BA1816EF8E75005FCF5E27A1F24AEA9FB05498B7"), "2012 valve key");
+  check(valve_fingerprint_trusted("DB23C56BF0F377FD02970A2A84706F31879D59CB"), "2025 valve key");
+  check(!valve_fingerprint_trusted("AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA"), "unknown key refused");
+  const auto sigs = gpg_validsig_fingerprints(
+      "[GNUPG:] VALIDSIG BA1816EF8E75005FCF5E27A1F24AEA9FB05498B7 2026-07-15 1752571448 0 4 0 1 8 01\n");
+  check(sigs.size() == 1 && valve_fingerprint_trusted(sigs[0]), "validsig fingerprint");
+  check(url_host_allowed("https://repo.steampowered.com/steam/archive/stable/steam_latest.deb",
+                         {"steampowered.com", "steamstatic.com"}),
+        "valve host allowed");
+  check(!url_host_allowed("https://evil.example/steam.deb", {"steampowered.com"}), "other host refused");
+  check(!url_host_allowed("http://repo.steampowered.com/steam.deb", {"steampowered.com"}),
+        "http steam url refused");
+  check(!url_host_allowed("https://notsteampowered.com/steam.deb", {"steampowered.com"}),
+        "lookalike host refused");
+  std::string deb_error;
+  check(deb_control_ok("steam-launcher", "Valve Corporation <linux@steampowered.com>", "amd64",
+                       {"steam-launcher"}, "Valve", &deb_error),
+        "steam control fields");
+  check(!deb_control_ok("steam-launcher", "Someone Else", "amd64", {"steam-launcher"}, "Valve", &deb_error),
+        "wrong publisher refused");
+  check(!deb_control_ok("not-steam", "Valve Corporation", "amd64", {"steam-launcher"}, "Valve", &deb_error),
+        "wrong package name refused");
+  const std::string pin = apt_pin_text("Ladybird", "noble", {"ladybird"});
+  check(pin.find("Package: *\n") != std::string::npos && pin.find("Pin-Priority: -1\n") != std::string::npos &&
+            pin.find("Package: ladybird\n") != std::string::npos &&
+            pin.find("Pin: release o=Ladybird, n=noble\n") != std::string::npos,
+        "ladybird pin text");
+  check(apt_pin_text("Ladybird\nURIs: http://evil", "noble", {"ladybird"}).empty(), "bad pin origin rejected");
+  check(valid_preferences_path("/etc/apt/preferences.d/lcos-sc-ladybird.pref"), "pin path");
+  check(!valid_preferences_path("/etc/apt/preferences.d/ladybird.pref"), "unscoped pin path rejected");
+  check(valid_apt_list_path("/etc/apt/sources.list.d/steam-stable.list"), "steam list path");
+
+  const char* kInRelease =
+      "SHA256:\n"
+      " ed846bba87d7b831aa648dc6a92c759bba60551d940b1397c7d4cf60c261da57 2657 "
+      "steam/binary-amd64/Packages\n"
+      "SHA1:\n"
+      " aaaa 1 steam/binary-amd64/Packages\n";
+  std::string listed;
+  long long listed_size = 0;
+  check(inrelease_sha256(kInRelease, "steam/binary-amd64/Packages", &listed, &listed_size) &&
+            listed_size == 2657 && listed.rfind("ed846bba", 0) == 0,
+        "inrelease sha256");
+  const char* kPackages =
+      "Package: steam-launcher\n"
+      "Architecture: amd64\n"
+      "Maintainer: Valve Corporation <linux@steampowered.com>\n"
+      "Filename: pool/steam/s/steam/steam-launcher_1.0.0.87_amd64.deb\n"
+      "Size: 20379390\n"
+      "SHA256: 765aba9a0ed339a50226ceb614fcc9879a991ba184098bc8de920efb12c714a4\n"
+      "\n";
+  std::string sha;
+  long long sz = 0;
+  std::string file;
+  std::string who;
+  std::string arch;
+  check(packages_record(kPackages, "steam-launcher", &sha, &sz, &file, &who, &arch) && sz == 20379390 &&
+            arch == "amd64" && who.find("Valve") != std::string::npos,
+        "packages record");
+
+  const TransactionSize cmatrix = simulate_install_size({"cmatrix"});
+  const Candidate named = apt_candidate({"cmatrix"});
+  if (cmatrix.known && named.download_bytes > 0) {
+    check(cmatrix.download_bytes > named.download_bytes,
+          "simulated download includes dependencies, not only cmatrix");
+    check(cmatrix.disk_bytes > named.installed_kb * 1024L,
+          "simulated install size includes dependencies");
+  } else if (!cmatrix.known) {
+    std::fprintf(stderr, "note: apt-get -s install cmatrix did not produce a size (skipped live size check)\n");
+  }
 
   const CommandOutput echo = capture_command({"/bin/echo", "hello"});
   check(echo.code == 0 && echo.out == "hello\n", "capture echo");
