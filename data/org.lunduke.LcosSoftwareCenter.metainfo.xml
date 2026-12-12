@@ -1,0 +1,24 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<component type="desktop-application">
+  <id>org.lunduke.LcosSoftwareCenter</id>
+  <metadata_license>CC0-1.0</metadata_license>
+  <project_license>GPL-3.0-or-later</project_license>
+  <name>LCOS Software Center</name>
+  <summary>Add and remove hand-picked software for LCOS</summary>
+  <description>
+    <p>
+      A visual way to add and remove hand-picked software on the Lunduke
+      Computer Operating System. Installing or removing a program asks for
+      an administrator password and runs apt.
+    </p>
+  </description>
+  <launchable type="desktop-id">org.lunduke.LcosSoftwareCenter.desktop</launchable>
+  <url type="homepage">https://lunduke.com</url>
+  <provides>
+    <binary>lcos-software-center</binary>
+  </provides>
+  <releases>
+    <release version="1.1.0" date="2026-12-12"/>
+  </releases>
+  <content_rating type="oars-1.1"/>
+</component>

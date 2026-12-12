@@ -6,6 +6,7 @@
 #include "safety.hpp"
 
 #include <cstdlib>
+#include <map>
 #include <set>
 #include <sstream>
 
@@ -93,6 +94,175 @@ Candidate apt_candidate(const std::vector<std::string>& packages) {
   finish();
   candidate.known = !candidate.version.empty();
   return candidate;
+}
+
+namespace {
+
+CommandOutput apt_sim(const std::vector<std::string>& argv) {
+  CaptureOptions opt;
+  opt.c_locale = true;
+  opt.timeout_sec = 90;
+  return capture_command(argv, opt);
+}
+
+// Sum one field from the first stanza apt-cache prints for each package.
+long long sum_field(const std::vector<std::string>& packages, const char* field) {
+  if (packages.empty()) {
+    return 0;
+  }
+  std::vector<std::string> argv = {"apt-cache", "show"};
+  for (const auto& pkg : packages) {
+    if (!valid_package_name(pkg)) {
+      return -1;
+    }
+    argv.push_back(pkg);
+  }
+  CaptureOptions opt;
+  opt.c_locale = true;
+  opt.timeout_sec = 60;
+  const CommandOutput got = capture_command(argv, opt);
+  if (got.out.empty()) {
+    return -1;
+  }
+  std::set<std::string> seen;
+  std::string current;
+  long long value = 0;
+  bool have = false;
+  long long total = 0;
+  auto take = [&]() {
+    if (!current.empty() && seen.insert(current).second && have && value > 0) {
+      total += value;
+    }
+    current.clear();
+    value = 0;
+    have = false;
+  };
+  std::istringstream in(got.out);
+  std::string line;
+  while (std::getline(in, line)) {
+    if (!line.empty() && line.back() == '\r') {
+      line.pop_back();
+    }
+    if (line.empty()) {
+      take();
+      continue;
+    }
+    const auto colon = line.find(':');
+    if (colon == std::string::npos) {
+      continue;
+    }
+    const std::string key = line.substr(0, colon);
+    std::string text = line.substr(colon + 1);
+    while (!text.empty() && text[0] == ' ') {
+      text.erase(text.begin());
+    }
+    if (key == "Package") {
+      if (!current.empty()) {
+        take();
+      }
+      current = text;
+    } else if (key == field && !have) {
+      value = std::strtoll(text.c_str(), nullptr, 10);
+      have = true;
+    }
+  }
+  take();
+  return total;
+}
+
+}  // namespace
+
+TransactionSize simulate_install_size(const std::vector<std::string>& packages) {
+  TransactionSize size;
+  if (packages.empty()) {
+    return size;
+  }
+  static std::map<std::string, TransactionSize> cache;
+  const std::string key = join(packages, " ");
+  const auto cached = cache.find(key);
+  if (cached != cache.end()) {
+    return cached->second;
+  }
+  std::vector<std::string> argv = {"apt-get", "-s", "install", "-y"};
+  argv.insert(argv.end(), packages.begin(), packages.end());
+  const CommandOutput sim = apt_sim(argv);
+  if (!sim.spawn_error.empty() || sim.code != 0) {
+    return size;
+  }
+  const AptSizeSummary summary = parse_apt_size_summary(sim.out);
+  const std::vector<std::string> fresh =
+      parse_apt_package_list(sim.out, "The following NEW packages will be installed:");
+  const std::vector<std::string> upgraded =
+      parse_apt_package_list(sim.out, "The following packages will be upgraded:");
+  if (summary.have_download) {
+    size.download_bytes = summary.download_bytes;
+  } else {
+    std::vector<std::string> downloads = fresh;
+    downloads.insert(downloads.end(), upgraded.begin(), upgraded.end());
+    const long long bytes = sum_field(downloads, "Size");
+    if (bytes < 0) {
+      return size;
+    }
+    size.download_bytes = bytes;
+  }
+  if (summary.have_disk) {
+    size.disk_bytes = summary.disk_bytes;
+    size.disk_freed = summary.disk_freed;
+  } else {
+    const long long kb = sum_field(fresh, "Installed-Size");
+    if (kb < 0) {
+      return size;
+    }
+    size.disk_bytes = kb * 1024LL;
+  }
+  if (fresh.empty() && !summary.have_download && !summary.have_disk) {
+    return size;
+  }
+  size.known = true;
+  cache[key] = size;
+  return size;
+}
+
+std::vector<std::string> simulate_autoremove_extras(const std::vector<std::string>& packages) {
+  if (packages.empty()) {
+    return {};
+  }
+  std::vector<std::string> plain = {"apt-get", "-s", "remove"};
+  plain.insert(plain.end(), packages.begin(), packages.end());
+  std::vector<std::string> with = {"apt-get", "-s", "remove", "--autoremove"};
+  with.insert(with.end(), packages.begin(), packages.end());
+  const CommandOutput a = apt_sim(plain);
+  const CommandOutput b = apt_sim(with);
+  if (!a.spawn_error.empty() || a.code != 0 || !b.spawn_error.empty() || b.code != 0) {
+    return {};
+  }
+  const std::set<std::string> named(packages.begin(), packages.end());
+  std::set<std::string> base;
+  for (const auto& pkg : parse_removed_packages(a.out)) {
+    base.insert(pkg);
+  }
+  std::vector<std::string> extra;
+  for (const auto& pkg : parse_removed_packages(b.out)) {
+    if (base.count(pkg) == 0 && named.count(pkg) == 0) {
+      extra.push_back(pkg);
+    }
+  }
+  return extra;
+}
+
+std::string dpkg_audit_text() {
+  CaptureOptions opt;
+  opt.c_locale = true;
+  opt.timeout_sec = 30;
+  const CommandOutput got = capture_command({"dpkg", "--audit"}, opt);
+  if (!got.spawn_error.empty()) {
+    return {};
+  }
+  std::string text = got.out;
+  while (!text.empty() && (text.back() == '\n' || text.back() == '\r' || text.back() == ' ')) {
+    text.pop_back();
+  }
+  return text;
 }
 
 }  // namespace sc

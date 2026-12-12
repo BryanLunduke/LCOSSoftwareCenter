@@ -22,5 +22,22 @@ struct Candidate {
 
 Candidate apt_candidate(const std::vector<std::string>& packages);
 
+// Download and installed size of an install, including dependencies.
+// Comes from apt-get -s (the summary lines, or the package set it would
+// install). known is false when apt cannot say.
+struct TransactionSize {
+  bool known = false;
+  long long download_bytes = 0;
+  long long disk_bytes = 0;
+  bool disk_freed = false;
+  std::vector<std::string> removed;
+};
+
+TransactionSize simulate_install_size(const std::vector<std::string>& packages);
+// Packages a later autoremove would remove, beyond the named ones.
+std::vector<std::string> simulate_autoremove_extras(const std::vector<std::string>& packages);
+// Empty when dpkg is consistent. Otherwise the audit text.
+std::string dpkg_audit_text();
+
 }  // namespace sc
 }  // namespace lcos

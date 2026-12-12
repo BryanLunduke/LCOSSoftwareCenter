@@ -2,6 +2,8 @@
 
 #include "process.hpp"
 
+#include "safety.hpp"
+
 #include <cerrno>
 #include <chrono>
 #include <cstring>
@@ -119,9 +121,8 @@ double apt_status_fraction(const std::string& line) {
   if (field < 3) {
     return -1;
   }
-  char* end = nullptr;
-  const double pct = std::strtod(fields[2].c_str(), &end);
-  if (end == fields[2].c_str()) {
+  double pct = 0;
+  if (!parse_c_double(fields[2], &pct)) {
     return -1;
   }
   if (pct < 0) {
@@ -135,7 +136,7 @@ double apt_status_fraction(const std::string& line) {
 
 }  // namespace
 
-CommandOutput capture_command(const std::vector<std::string>& argv) {
+CommandOutput capture_command(const std::vector<std::string>& argv, CaptureOptions options) {
   CommandOutput result;
   if (argv.empty() || argv[0].empty()) {
     result.spawn_error = "empty command";
@@ -157,6 +158,11 @@ CommandOutput capture_command(const std::vector<std::string>& argv) {
     return result;
   }
   if (pid == 0) {
+    if (options.c_locale) {
+      ::setenv("LC_ALL", "C", 1);
+      ::setenv("LANG", "C", 1);
+      ::setenv("LANGUAGE", "C", 1);
+    }
     ::dup2(out.write_fd, STDOUT_FILENO);
     ::dup2(err.write_fd, STDERR_FILENO);
     out.close_both();
@@ -170,8 +176,20 @@ CommandOutput capture_command(const std::vector<std::string>& argv) {
   bool out_open = true;
   bool err_open = true;
   bool reaped = false;
+  bool killed = false;
   int status = 0;
+  const auto started = std::chrono::steady_clock::now();
   while (out_open || err_open || !reaped) {
+    if (!killed && options.timeout_sec > 0) {
+      const auto elapsed = std::chrono::duration_cast<std::chrono::seconds>(
+                               std::chrono::steady_clock::now() - started)
+                               .count();
+      if (elapsed > options.timeout_sec) {
+        ::kill(pid, SIGKILL);
+        killed = true;
+        result.spawn_error = "The command took too long and was stopped.";
+      }
+    }
     pollfd fds[2];
     nfds_t nfds = 0;
     int out_i = -1;
@@ -264,9 +282,15 @@ CommandOutput stream_command(const std::vector<std::string>& argv, const StreamO
   bool status_open = options.apt_status_fd;
   bool reaped = false;
   bool killed = false;
+  bool cancel_sent = false;
   int wait_status = 0;
   const auto started = std::chrono::steady_clock::now();
   while (log_open || status_open || !reaped) {
+    if (!killed && !cancel_sent && options.should_stop && options.should_stop()) {
+      ::kill(-pid, SIGTERM);
+      cancel_sent = true;
+      result.spawn_error = "Cancelled.";
+    }
     if (!killed && options.timeout_sec > 0) {
       const auto elapsed = std::chrono::duration_cast<std::chrono::seconds>(
                                std::chrono::steady_clock::now() - started)
@@ -311,6 +335,9 @@ CommandOutput stream_command(const std::vector<std::string>& argv, const StreamO
         if (status_i >= 0 && (fds[status_i].revents & (POLLIN | POLLHUP | POLLERR)) != 0) {
           drain(status.read_fd, &status_pending, &status_open);
           take_lines(&status_pending, [&](const std::string& line) {
+            if (handlers.on_status) {
+              handlers.on_status(line);
+            }
             const double frac = apt_status_fraction(line);
             if (frac >= 0 && handlers.on_progress) {
               handlers.on_progress(frac);

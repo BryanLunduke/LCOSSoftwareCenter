@@ -110,7 +110,9 @@ int main() {
   }
   const App* origin = catalog.find("brave-origin");
   if (origin != nullptr) {
-    check(!is_protected(*origin) && plan_remove(*origin).allowed, "brave origin is removable");
+    check(!is_protected(*origin) && plan_remove(*origin, catalog).allowed, "brave origin is removable");
+    check(!plan_has(plan_remove(*origin, catalog), "lcos-sc-drop-vendor"),
+          "brave origin leaves the preconfigured keyring");
     check(plan_has(plan_install(*origin, catalog), "brave-origin"), "origin via apt");
     check(!plan_has(plan_install(*origin, catalog), "lcos-sc-fetch"),
           "origin uses the preconfigured Brave repo");
@@ -128,22 +130,36 @@ int main() {
       }
     }
     check(noble, "ladybird uses the Ubuntu noble suite");
+    check(plan_has(plan, "lcos-sc-write-pin"), "ladybird repo is pinned");
+    const Repo* repo = catalog.repo("ladybird");
+    check(repo != nullptr && repo->origin == "Ladybird" && repo->pin_packages.size() == 1 &&
+              repo->pin_packages[0] == "ladybird",
+          "ladybird pin names only ladybird");
+    check(plan_has(plan_remove(*ladybird, catalog), "lcos-sc-drop-vendor"),
+          "removing ladybird drops its apt source");
+  }
+  const App* steam_rm = catalog.find("steam");
+  if (steam_rm != nullptr) {
+    check(plan_has(plan_remove(*steam_rm, catalog), "lcos-sc-drop-vendor"),
+          "removing steam drops Valve's apt source");
+    check(!steam_rm->first_run.empty(), "steam has a first-run note");
+    check(!steam_rm->adds_key.empty(), "steam names its keyring");
   }
   for (const auto& app : catalog.apps()) {
     const Plan plan = plan_install(app, catalog);
     check(!plan_has(plan, "--add-architecture"), app.id + " does not enable a foreign architecture");
     check(!plan_has(plan, "purge"), app.id + " install never purges");
     if (!is_protected(app)) {
-      check(!plan_has(plan_remove(app), "purge"), app.id + " remove never purges");
+      check(!plan_has(plan_remove(app, catalog), "purge"), app.id + " remove never purges");
     }
   }
   const App* thunar = catalog.find("thunar");
   check(thunar != nullptr && is_protected(*thunar), "thunar protected");
   if (thunar != nullptr) {
-    check(!plan_remove(*thunar).allowed, "removing thunar refused");
+    check(!plan_remove(*thunar, catalog).allowed, "removing thunar refused");
   }
   const App* gimp = catalog.find("gimp");
-  check(gimp != nullptr && plan_remove(*gimp).allowed, "gimp removable");
+  check(gimp != nullptr && plan_remove(*gimp, catalog).allowed, "gimp removable");
   check(format_size_kb(20091) == "20 MB", "size formatting");
 
   if (failures == 0) {

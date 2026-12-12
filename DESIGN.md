@@ -51,7 +51,7 @@ Version and size fields are fallbacks. The window asks apt and dpkg at run time.
 |---|---|---|
 | `devuan` / `lcos` | LibreOffice | `apt-get update`, simulate, `apt-get install -y` |
 | `vendor-repo` | Brave Origin, Ladybird | If not preconfigured: fetch the key over HTTPS into `/usr/share/keyrings`, write a deb822 `.sources` file with `Signed-By` (never `apt-key`, never `trusted=yes`), `apt-get update`, install |
-| `vendor-deb` | Steam | `apt-get update`, download the `.deb` with curl (`--proto =https --fail`) to `/var/cache/lcos-software-center/`, check the package name with `dpkg-deb`, `apt-get install -y ./file.deb` |
+| `vendor-deb` | Steam | `apt-get update`, download the `.deb` over https from Valve hosts only, check the signed index and the control fields, `apt-get install -y ./file.deb` |
 
 **Steam.** `https://repo.steampowered.com/steam/archive/stable/steam_latest.deb`
 (package `steam-launcher`). The helper does not run `dpkg --add-architecture i386`
@@ -59,7 +59,10 @@ and does not install `steam-libs-i386`. Steam asks for its 32-bit libraries on
 first launch. `apt-get update` runs first so the terminal, zenity and python3-apt
 dependencies can be found. apt's normal Recommends behaviour still applies, so
 a recommendation such as `steam-libs-amd64` can be pulled in by apt itself.
-`remove` leaves the package's configuration files, including Valve's source list.
+`remove` leaves the package's configuration files, then deletes Valve's source
+list and `/usr/share/keyrings/steam.gpg`. Ladybird's source, key and apt pin
+are removed the same way. Brave's source and key belong to `brave-keyring`,
+which stays.
 
 **Brave.** The Brave repository is `Preconfigured=true` on LCOS (brave-keyring
 ships on the ISO). Brave Origin is installed with `apt-get install brave-origin`
@@ -69,8 +72,10 @@ package is not offered. brave-keyring stays on the denylist.
 **Ladybird.** Alpha. The noble suite at `https://apt.ladybird.org/`, key
 `https://apt.ladybird.org/ladybird.asc`, written to
 `/usr/share/keyrings/ladybird-archive-keyring.asc`. There is no Debian suite.
-The detail page keeps the alpha warning. Bryan's call: ship the noble repo and
-see if it works.
+The detail page keeps the alpha warning. An apt pin
+(`/etc/apt/preferences.d/lcos-sc-ladybird.pref`) lets only the `ladybird`
+package come from that noble archive, so it cannot replace Devuan packages.
+Bryan's call: ship the noble repo and see if it works.
 
 Before an install, the helper runs `apt-get -s install` and refuses the change
 if it would remove a protected, essential, required or important package, or
@@ -79,18 +84,30 @@ if it would remove a protected, essential, required or important package, or
 ## 4. Privilege model
 
 * The window runs as the user and never runs apt.
-* It runs `pkexec /usr/libexec/lcos-software-center-priv install|remove <app-id>`.
-  One polkit action, `org.lunduke.lcos-software-center.manage` (`auth_admin_keep`),
-  with `exec.path` pointing at the helper.
-* The helper takes only a catalog id. It reads `/usr/share/lcos-software-center/catalog.ini`
-  (the build-tree file only when that installed file is absent). The installed
-  catalog must be a regular file owned by root and not writable by other users.
-  It ignores `LCOS_SC_CATALOG`. The window may use that variable to display
-  another catalog; the helper will not act on it.
-* apt runs with `DEBIAN_FRONTEND=noninteractive` and `LC_ALL=C`. Status goes to
-  fd 3 (`APT::Status-Fd`) and is turned into `PROGRESS` lines. A dpkg lock is
-  reported as "Another program is installing software."
-* Downloads use `curl --proto =https --proto-redir =https --fail`.
+* It runs `pkexec /usr/libexec/lcos-software-center-priv install|remove <app-id>`
+  or `recover` (which is only `dpkg --configure -a`). One polkit action,
+  `org.lunduke.lcos-software-center.manage` (`auth_admin_keep`), with `exec.path`
+  pointing at the helper. The helper does not keep the caller's GUI
+  (`allow_gui` is not set).
+* The helper takes only a catalog id, plus the fixed token `no-autoremove` on
+  a removal the user declined to clean up. It reads
+  `/usr/share/lcos-software-center/catalog.ini` (or the `/usr/local` equivalent).
+  That file must be a regular file owned by root, not a symlink, and not
+  writable by group or other, and every directory above it up to `/usr` must
+  be the same. There is no build-tree fallback. It ignores `LCOS_SC_CATALOG`.
+  The window may use that variable to display another catalog; the helper
+  will not act on it.
+* apt runs with `DEBIAN_FRONTEND=noninteractive` and `LC_ALL=C`, and the helper
+  calls `setlocale(LC_ALL, "C")`. Status goes to fd 3 (`APT::Status-Fd`) and is
+  turned into `PROGRESS` lines. Fractions are parsed without `atof`, so a comma
+  locale cannot change them. A dpkg lock is reported as "Another program is
+  installing software." If `apt-get update` reports a fetch failure it stops
+  with a network message even when apt exits 0.
+* Downloads use `curl` with `--proto =https`, `--tlsv1.2` and no automatic
+  redirect. Each redirect must stay on https and on an allowed host. Steam's
+  `.deb` is checked against Valve's signed InRelease (keys
+  `BA1816EF8E75005FCF5E27A1F24AEA9FB05498B7` and
+  `DB23C56BF0F377FD02970A2A84706F31879D59CB`) and the package control fields.
 
 ## 5. Protecting critical packages
 

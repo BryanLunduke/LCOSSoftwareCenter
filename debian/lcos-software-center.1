@@ -12,9 +12,18 @@ removing asks for an administrator password and runs
 through
 .BR pkexec .
 .PP
-The helper accepts a catalog id only. Package names, repository URLs and
-downloaded packages come from the root-owned catalog, not from the desktop
-session. Removals use
+The helper accepts
+.B install
+or
+.B remove
+plus a catalog id, or
+.B recover
+to run
+.B "dpkg --configure -a"
+after an interrupted install. Package names, repository URLs and
+downloaded packages come from the root-owned catalog under
+.IR /usr ,
+not from the desktop session and not from a build tree. Removals use
 .B apt-get remove
 (never purge) and are refused when the change would remove an essential,
 required or important package, or

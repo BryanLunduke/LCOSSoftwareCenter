@@ -46,7 +46,7 @@ std::map<std::string, PackageFact> parse_dpkg_facts(const std::string& text);
 std::string removal_refusal(const std::vector<std::string>& removed,
                             const std::map<std::string, PackageFact>& facts);
 
-enum class HelperLineKind { Step, Progress, Log, Error, Ok };
+enum class HelperLineKind { Step, Progress, Log, Error, Ok, Phase };
 
 struct HelperLine {
   HelperLineKind kind = HelperLineKind::Log;
@@ -57,6 +57,61 @@ struct HelperLine {
 };
 
 HelperLine parse_helper_line(const std::string& line);
+
+// Decimal with a '.' separator. "0,5" is rejected so a comma locale cannot
+// turn a progress fraction into the wrong value.
+bool parse_c_double(const std::string& text, double* out);
+
+// The installed catalog, and only that file. A build-tree path is rejected
+// even when the metadata below would otherwise pass.
+bool catalog_path_is_system(const std::string& path);
+// Root-owned regular file, not a symlink, not writable by group or other.
+bool catalog_metadata_trusted(const std::string& path, bool symlink, bool regular, unsigned uid,
+                              unsigned mode, std::string* error);
+// Same ownership rule for a directory on the path to the catalog.
+bool directory_metadata_trusted(bool symlink, bool is_dir, unsigned uid, unsigned mode);
+
+struct AptSizeSummary {
+  bool have_download = false;
+  bool have_disk = false;
+  bool disk_freed = false;
+  long long download_bytes = 0;
+  long long disk_bytes = 0;
+};
+
+// "Need to get …" and "After this operation …" from apt-get -s.
+AptSizeSummary parse_apt_size_summary(const std::string& apt_output);
+// Package names under one of apt's "The following … will be …" headings.
+std::vector<std::string> parse_apt_package_list(const std::string& apt_output, const std::string& heading);
+
+// Empty when the log has no fetch failure. Otherwise a sentence for a dialog.
+std::string repository_fetch_error(const std::string& apt_output);
+
+bool host_is_or_subdomain(const std::string& host, const std::string& parent);
+// https only, no userinfo, port 443 or omitted, host matches one parent.
+bool url_host_allowed(const std::string& url, const std::vector<std::string>& parents);
+
+bool valve_fingerprint_trusted(const std::string& fingerprint);
+// Fingerprints from gpgv --status-fd VALIDSIG lines.
+std::vector<std::string> gpg_validsig_fingerprints(const std::string& status);
+// SHA256 of one path listed in a signed InRelease.
+bool inrelease_sha256(const std::string& inrelease, const std::string& relative_path, std::string* hex,
+                      long long* size);
+// SHA256, size and pool filename of one binary package in a Packages file.
+bool packages_record(const std::string& packages_text, const std::string& package, std::string* sha256,
+                     long long* size, std::string* filename, std::string* maintainer,
+                     std::string* architecture);
+
+bool deb_control_ok(const std::string& package, const std::string& maintainer,
+                    const std::string& architecture, const std::vector<std::string>& expected_packages,
+                    const std::string& maintainer_substring, std::string* error);
+
+// Preferences that let only the named packages come from origin/codename.
+std::string apt_pin_text(const std::string& origin, const std::string& codename,
+                         const std::vector<std::string>& packages);
+std::string preferences_path_for(const std::string& repo_id);
+bool valid_preferences_path(const std::string& path);
+bool valid_apt_list_path(const std::string& path);
 
 }  // namespace sc
 }  // namespace lcos

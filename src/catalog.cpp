@@ -125,6 +125,8 @@ bool Catalog::load(const std::string& path, std::string* error) {
       repo.architectures = get(kf, g, "Architectures");
       repo.key_url = get(kf, g, "KeyUrl");
       repo.signed_by = get(kf, g, "SignedBy");
+      repo.origin = get(kf, g, "Origin");
+      repo.pin_packages = get_list(kf, g, "PinPackages");
       repo.preconfigured = get_bool(kf, g, "Preconfigured", false);
       repos_.push_back(repo);
       continue;
@@ -151,6 +153,8 @@ bool Catalog::load(const std::string& path, std::string* error) {
     app.deb_url = get(kf, g, "DebUrl");
     app.foreign_arch = get(kf, g, "ForeignArch");
     app.adds_repo = get(kf, g, "AddsRepo");
+    app.adds_key = get(kf, g, "AddsKey");
+    app.first_run = get(kf, g, "FirstRun");
     app.alt_method = get(kf, g, "AltMethod");
     app.default_install = get_bool(kf, g, "Default", false);
     app.removable = get_bool(kf, g, "Removable", true);

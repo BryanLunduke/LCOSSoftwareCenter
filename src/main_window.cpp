@@ -13,6 +13,7 @@
 #include <glibmm/markup.h>
 #include <gtkmm/aboutdialog.h>
 #include <gtkmm/button.h>
+#include <gtkmm/checkbutton.h>
 #include <gtkmm/dialog.h>
 #include <gtkmm/eventbox.h>
 #include <gtkmm/expander.h>
@@ -30,6 +31,7 @@
 #include <gtkmm/separatormenuitem.h>
 #include <gtkmm/separatortoolitem.h>
 #include <gtkmm/textview.h>
+#include <gtkmm/viewport.h>
 #include <gtkmm/toolitem.h>
 
 #include <glib.h>
@@ -84,14 +86,41 @@ Shown shown_facts(const App& app, const InstalledIndex& state) {
   if (!live.version.empty()) {
     shown.version = live.version;
   }
-  if (live.installed_kb > 0) {
-    shown.disk_kb = live.installed_kb;
-  }
-  if (live.download_bytes > 0) {
-    shown.download_bytes = live.download_bytes;
+  // apt-cache show of the named packages misses dependencies (LibreOffice's
+  // metapackage is a few hundred kilobytes). apt-get -s counts the whole set.
+  const TransactionSize totals = simulate_install_size(app.packages);
+  if (totals.known) {
+    if (totals.download_bytes > 0) {
+      shown.download_bytes = static_cast<long>(totals.download_bytes);
+    }
+    if (!totals.disk_freed && totals.disk_bytes > 0) {
+      shown.disk_kb = static_cast<long>(totals.disk_bytes / 1024);
+    }
   }
   return shown;
 }
+
+class AdaptiveBox : public Gtk::Box {
+ public:
+  explicit AdaptiveBox(int threshold)
+      : Gtk::Box(Gtk::ORIENTATION_HORIZONTAL, 18), threshold_(threshold) {
+    set_hexpand(true);
+  }
+
+ protected:
+  void on_size_allocate(Gtk::Allocation& allocation) override {
+    const bool narrow = allocation.get_width() > 0 && allocation.get_width() < threshold_;
+    const auto orient = narrow ? Gtk::ORIENTATION_VERTICAL : Gtk::ORIENTATION_HORIZONTAL;
+    if (get_orientation() != orient) {
+      set_orientation(orient);
+      set_spacing(narrow ? 12 : 18);
+    }
+    Gtk::Box::on_size_allocate(allocation);
+  }
+
+ private:
+  int threshold_;
+};
 
 Gtk::Widget* section_title(const std::string& text) {
   auto* box = Gtk::manage(new Gtk::Box(Gtk::ORIENTATION_VERTICAL, 4));
@@ -117,7 +146,10 @@ MainWindow::MainWindow(Catalog* catalog, InstalledIndex* state)
   auto* split = Gtk::manage(new Gtk::Box(Gtk::ORIENTATION_HORIZONTAL, 0));
   split->pack_start(*build_sidebar(), false, false);
   split->pack_start(*Gtk::manage(new Gtk::Separator(Gtk::ORIENTATION_VERTICAL)), false, false);
-  content_.set_policy(Gtk::POLICY_NEVER, Gtk::POLICY_AUTOMATIC);
+  content_.set_policy(Gtk::POLICY_AUTOMATIC, Gtk::POLICY_AUTOMATIC);
+  content_.set_propagate_natural_width(false);
+  content_.set_min_content_width(160);
+  content_.set_min_content_height(80);
   content_.get_style_context()->add_class("sc-content");
   split->pack_start(content_, true, true);
   root_.pack_start(*split, true, true);
@@ -125,11 +157,28 @@ MainWindow::MainWindow(Catalog* catalog, InstalledIndex* state)
   auto* status = Gtk::manage(new Gtk::Box(Gtk::ORIENTATION_HORIZONTAL, 8));
   status->get_style_context()->add_class("sc-statusbar");
   status_left_.set_xalign(0);
+  status_left_.set_ellipsize(Pango::ELLIPSIZE_END);
   status->pack_start(status_left_, true, true);
   root_.pack_start(*Gtk::manage(new Gtk::Separator()), false, false);
   root_.pack_start(*status, false, false);
+  busy_ = std::make_shared<Operation>();
   show_all_children();
   navigate("home");
+}
+
+bool MainWindow::on_delete_event(GdkEventAny* event) {
+  if (busy_ && busy_->running && !busy_->can_cancel) {
+    Gtk::MessageDialog dialog(*this, "A package change is still running", false, Gtk::MESSAGE_INFO,
+                              Gtk::BUTTONS_OK, true);
+    dialog.set_secondary_text(
+        "Packages are being unpacked, so this window can't close until that finishes.");
+    dialog.run();
+    return true;
+  }
+  if (busy_ && busy_->running && busy_->client) {
+    busy_->client->cancel();
+  }
+  return Gtk::ApplicationWindow::on_delete_event(event);
 }
 
 Gtk::MenuBar* MainWindow::build_menu() {
@@ -164,6 +213,7 @@ Gtk::MenuBar* MainWindow::build_menu() {
     add_item(view, cat.name.c_str(), [this, key] { navigate(key); });
   }
   auto* software = add_menu("_Software");
+  add_item(software, "_Repair Package Setup…", [this] { offer_repair(false); });
   add_item(software, "Software _Sources…", [this] {
     Gtk::MessageDialog dialog(*this, "Software Sources", false, Gtk::MESSAGE_INFO,
                               Gtk::BUTTONS_CLOSE, true);
@@ -230,8 +280,10 @@ Gtk::Toolbar* MainWindow::build_toolbar() {
     return button;
   };
   back_button_ = add("go-previous", "_Back", true);
+  back_button_->set_tooltip_text("Back");
   back_button_->signal_clicked().connect([this] { go_back(); });
   forward_button_ = add("go-next", "Forward", false);
+  forward_button_->set_tooltip_text("Forward");
   forward_button_->signal_clicked().connect([this] { go_forward(); });
   bar->append(*Gtk::manage(new Gtk::SeparatorToolItem()));
   add("go-home", "Home", true)->signal_clicked().connect([this] { navigate("home"); });
@@ -245,13 +297,30 @@ Gtk::Toolbar* MainWindow::build_toolbar() {
   auto* item = Gtk::manage(new Gtk::ToolItem());
   search_ = Gtk::manage(new Gtk::SearchEntry());
   search_->set_placeholder_text("Search software");
-  search_->set_width_chars(28);
+  search_->set_width_chars(16);
   search_->set_valign(Gtk::ALIGN_CENTER);
-  search_->signal_activate().connect([this] {
+  auto run_search = [this] {
+    search_debounce_.disconnect();
     const std::string text = search_->get_text();
-    if (!text.empty()) {
+    if (text.empty()) {
+      if (current_.rfind("search:", 0) == 0) {
+        navigate("home");
+      }
+      return;
+    }
+    if (current_ != "search:" + text) {
       navigate("search:" + text);
     }
+  };
+  search_->signal_activate().connect(run_search);
+  search_->signal_search_changed().connect([this, run_search] {
+    search_debounce_.disconnect();
+    search_debounce_ = Glib::signal_timeout().connect(
+        [run_search] {
+          run_search();
+          return false;
+        },
+        250);
   });
   item->add(*search_);
   item->set_margin_end(6);
@@ -338,6 +407,7 @@ void MainWindow::sync_sidebar(const std::string& key) {
 }
 
 void MainWindow::navigate(const std::string& key, bool record) {
+  banner_slot_ = nullptr;
   if (record && !current_.empty() && current_ != key) {
     back_.push_back(current_);
     forward_.clear();
@@ -357,14 +427,30 @@ void MainWindow::navigate(const std::string& key, bool record) {
   } else {
     page = build_home();
   }
-  if (auto* old = content_.get_child()) {
-    content_.remove();
-    (void)old;
-  }
   auto* frame = Gtk::manage(new Gtk::Box(Gtk::ORIENTATION_VERTICAL));
   frame->get_style_context()->add_class("sc-page");
   frame->pack_start(*page, false, false);
-  content_.add(*frame);
+  // ScrolledWindow inserts a viewport around a normal box. Delete the page
+  // we added, not that viewport: the viewport is owned by the scroller.
+  if (auto* bin_child = content_.get_child()) {
+    auto* viewport = dynamic_cast<Gtk::Viewport*>(bin_child);
+    Gtk::Widget* previous = viewport != nullptr ? viewport->get_child() : bin_child;
+    if (previous != nullptr) {
+      if (viewport != nullptr) {
+        viewport->remove();
+      } else {
+        content_.remove();
+      }
+      delete previous;
+    }
+    if (viewport != nullptr) {
+      viewport->add(*frame);
+    } else {
+      content_.add(*frame);
+    }
+  } else {
+    content_.add(*frame);
+  }
   content_.get_vadjustment()->set_value(0);
   content_.show_all();
   sync_sidebar(key);
@@ -418,7 +504,12 @@ Gtk::Widget* MainWindow::build_page_header(const std::string& icon_name,
   text->set_valign(Gtk::ALIGN_CENTER);
   text->pack_start(*label("<span size='x-large' weight='bold'>" + esc(title) + "</span>"),
                    false, false);
-  text->pack_start(*label(esc(subtitle), "dim-label"), false, false);
+  auto* sub = label(esc(subtitle), "dim-label");
+  sub->set_line_wrap(true);
+  sub->set_width_chars(18);
+  sub->set_max_width_chars(72);
+  sub->set_hexpand(true);
+  text->pack_start(*sub, false, false);
   box->pack_start(*text, true, true);
   box->set_margin_bottom(4);
   return box;
@@ -437,7 +528,7 @@ Gtk::Widget* MainWindow::build_action_button(const App& app, bool big) {
     button->set_sensitive(false);
     button->set_tooltip_text(app.note);
   } else if (installed) {
-    text = "Remove";
+    text = "Remove…";
     icon_name = "list-remove";
     button->get_style_context()->add_class("destructive-action");
     button->get_style_context()->add_class("sc-go");
@@ -516,7 +607,7 @@ Gtk::Widget* MainWindow::build_grid(const std::vector<const App*>& apps) {
   auto* flow = Gtk::manage(new Gtk::FlowBox());
   flow->set_selection_mode(Gtk::SELECTION_NONE);
   flow->set_homogeneous(true);
-  flow->set_min_children_per_line(2);
+  flow->set_min_children_per_line(1);
   flow->set_max_children_per_line(8);
   flow->set_column_spacing(14);
   flow->set_row_spacing(14);
@@ -563,7 +654,9 @@ void MainWindow::show_featured(int index) {
                    false, false);
   auto* tag = label("<span size='large' foreground='#ffffffdd'>" + esc(app->summary) + "</span>");
   tag->set_line_wrap(true);
-  tag->set_max_width_chars(48);
+  tag->set_width_chars(16);
+  tag->set_max_width_chars(42);
+  tag->set_hexpand(true);
   text->pack_start(*tag, false, false);
   auto* buttons = Gtk::manage(new Gtk::Box(Gtk::ORIENTATION_HORIZONTAL, 8));
   buttons->set_margin_top(10);
@@ -591,8 +684,12 @@ void MainWindow::show_featured(int index) {
   nav->pack_start(*label("<span foreground='#ffffffcc'>" + dots + "</span>", nullptr, 0.5f),
                   false, false, 4);
   nav->pack_start(*next, false, false);
-  row->pack_end(*nav, false, false);
+  nav->set_halign(Gtk::ALIGN_END);
+  nav->set_valign(Gtk::ALIGN_END);
+  nav->set_margin_end(10);
+  nav->set_margin_bottom(8);
   overlay->add_overlay(*row);
+  overlay->add_overlay(*nav);
   banner_slot_->pack_start(*overlay, true, true);
   banner_slot_->show_all();
 }
@@ -647,11 +744,18 @@ Gtk::Widget* MainWindow::build_search(const std::string& text) {
   auto* page = Gtk::manage(new Gtk::Box(Gtk::ORIENTATION_VERTICAL, 0));
   const auto apps = catalog_->search(text);
   page->pack_start(*build_page_header("edit-find", "Search results",
-                                      std::to_string(apps.size()) + " programs match “" + text +
-                                          "”"),
+                                      apps.empty() ? "No matches for “" + text + "”"
+                                                   : std::to_string(apps.size()) + " programs match “" +
+                                                         text + "”"),
                    false, false);
-  page->pack_start(*section_title("Matches"), false, false);
-  page->pack_start(*build_grid(apps), false, false);
+  if (apps.empty()) {
+    auto* none = label("No matches.");
+    none->set_margin_top(16);
+    page->pack_start(*none, false, false);
+  } else {
+    page->pack_start(*section_title("Matches"), false, false);
+    page->pack_start(*build_grid(apps), false, false);
+  }
   return page;
 }
 
@@ -673,15 +777,24 @@ Gtk::Widget* MainWindow::build_detail(const std::string& id) {
                    false, false);
   auto* sum = label("<span size='large'>" + esc(app->summary) + "</span>");
   sum->set_line_wrap(true);
+  sum->set_width_chars(18);
+  sum->set_max_width_chars(48);
+  sum->set_hexpand(true);
   text->pack_start(*sum, false, false);
-  auto* chips = Gtk::manage(new Gtk::Box(Gtk::ORIENTATION_HORIZONTAL, 6));
+  auto* chips = Gtk::manage(new Gtk::FlowBox());
+  chips->set_selection_mode(Gtk::SELECTION_NONE);
+  chips->set_min_children_per_line(1);
+  chips->set_max_children_per_line(6);
+  chips->set_column_spacing(6);
+  chips->set_row_spacing(4);
   chips->set_margin_top(6);
+  chips->set_hexpand(true);
   auto add_chip = [chips](const std::string& t, const char* extra) {
     auto* c = label("<small>" + esc(t) + "</small>", "sc-chip", 0.5f);
     if (extra != nullptr) {
       c->get_style_context()->add_class(extra);
     }
-    chips->pack_start(*c, false, false);
+    chips->add(*c);
   };
   add_chip(source_short(*app), app->source == SourceType::Devuan ? nullptr : "sc-chip-vendor");
   if (app->experimental) {
@@ -692,7 +805,6 @@ Gtk::Widget* MainWindow::build_detail(const std::string& id) {
   }
   add_chip(app->license.find("Proprietary") == 0 ? "Proprietary" : "Free & open source", nullptr);
   text->pack_start(*chips, false, false);
-  card->pack_start(*text, true, true);
   auto* action = Gtk::manage(new Gtk::Box(Gtk::ORIENTATION_VERTICAL, 6));
   action->set_valign(Gtk::ALIGN_CENTER);
   action->pack_start(*build_action_button(*app, true), false, false);
@@ -706,7 +818,10 @@ Gtk::Widget* MainWindow::build_detail(const std::string& id) {
   }
   action->pack_start(*label("<small>" + esc(size_line) + "</small>", "dim-label", 0.5f), false,
                      false);
-  card->pack_end(*action, false, false);
+  auto* head = Gtk::manage(new AdaptiveBox(560));
+  head->pack_start(*text, true, true);
+  head->pack_start(*action, false, false);
+  card->pack_start(*head, true, true);
   page->pack_start(*card, false, false);
 
   if (!app->note.empty()) {
@@ -721,8 +836,8 @@ Gtk::Widget* MainWindow::build_detail(const std::string& id) {
     page->pack_start(*note, false, false);
   }
 
-  // Screenshot + details side by side.
-  auto* body = Gtk::manage(new Gtk::Box(Gtk::ORIENTATION_HORIZONTAL, 22));
+  // Screenshot beside the details when there is room, stacked when there is not.
+  auto* body = Gtk::manage(new AdaptiveBox(640));
   body->set_margin_top(18);
   auto* shot_col = Gtk::manage(new Gtk::Box(Gtk::ORIENTATION_VERTICAL, 0));
   auto* shot_frame = Gtk::manage(new Gtk::Frame());
@@ -732,14 +847,18 @@ Gtk::Widget* MainWindow::build_detail(const std::string& id) {
   shot_col->pack_start(*section_title("About " + app->name), false, false);
   auto* desc = label(esc(app->description));
   desc->set_line_wrap(true);
+  desc->set_line_wrap_mode(Pango::WRAP_WORD);
+  desc->set_width_chars(20);
   desc->set_max_width_chars(70);
+  desc->set_hexpand(true);
   desc->set_selectable(true);
   shot_col->pack_start(*desc, false, false);
   body->pack_start(*shot_col, true, true);
 
   auto* info = Gtk::manage(new Gtk::Box(Gtk::ORIENTATION_VERTICAL, 0));
   info->get_style_context()->add_class("sc-card");
-  info->set_size_request(300, -1);
+  info->set_hexpand(true);
+  info->set_size_request(200, -1);
   info->set_valign(Gtk::ALIGN_START);
   info->pack_start(*label("<b>Details</b>"), false, false);
   auto* grid = Gtk::manage(new Gtk::Grid());
@@ -751,15 +870,16 @@ Gtk::Widget* MainWindow::build_detail(const std::string& id) {
     auto* k = label("<small>" + esc(key) + "</small>", "dim-label", 1.0f);
     k->set_valign(Gtk::ALIGN_START);
     auto* v = label("<small>" + esc(value) + "</small>");
-    v->set_line_wrap(true);
-    v->set_line_wrap_mode(Pango::WRAP_WORD_CHAR);
-    v->set_max_width_chars(28);
+    v->set_ellipsize(Pango::ELLIPSIZE_MIDDLE);
+    v->set_max_width_chars(24);
+    v->set_hexpand(true);
     v->set_selectable(true);
+    v->set_tooltip_text(value);
     grid->attach(*k, 0, row, 1, 1);
     grid->attach(*v, 1, row, 1, 1);
     ++row;
   };
-  add("Version", facts.version.empty() ? app->version : facts.version);
+  add("Version", facts.version.empty() ? "unknown" : facts.version);
   if (facts.download_bytes > 0) {
     add("Download", format_size_kb(facts.download_bytes / 1024));
   }
@@ -893,7 +1013,9 @@ void MainWindow::begin_transaction(const std::string& app_id, bool install,
   if (app == nullptr) {
     return;
   }
-  const Plan plan = install ? plan_install(*app, *catalog_) : plan_remove(*app);
+  const std::vector<std::string> extras =
+      install ? std::vector<std::string>{} : simulate_autoremove_extras(app->packages);
+  const Plan plan = install ? plan_install(*app, *catalog_) : plan_remove(*app, *catalog_, false);
   if (!plan.allowed) {
     Gtk::MessageDialog dialog(*this, plan.refusal, false, Gtk::MESSAGE_WARNING, Gtk::BUTTONS_OK,
                               true);
@@ -901,8 +1023,8 @@ void MainWindow::begin_transaction(const std::string& app_id, bool install,
     return;
   }
   auto* dialog = new Gtk::Dialog(install ? "Install Software" : "Remove Software", *this, true);
-  dialog->set_default_size(540, -1);
-  dialog->set_resizable(false);
+  dialog->set_default_size(520, -1);
+  dialog->set_resizable(true);
   auto* area = dialog->get_content_area();
   area->set_spacing(0);
   auto* body = Gtk::manage(new Gtk::Box(Gtk::ORIENTATION_VERTICAL, 10));
@@ -938,7 +1060,8 @@ void MainWindow::begin_transaction(const std::string& app_id, bool install,
                      false, false);
     auto* l = label(esc(step.summary));
     l->set_line_wrap(true);
-    l->set_max_width_chars(60);
+    l->set_width_chars(24);
+    l->set_max_width_chars(48);
     line->pack_start(*l, true, true);
     confirm->pack_start(*line, false, false);
   }
@@ -951,11 +1074,27 @@ void MainWindow::begin_transaction(const std::string& app_id, bool install,
                                          : std::string()) +
                                         format_size_kb(facts.disk_kb) + " of disk space"
                                   : format_size_kb(facts.disk_kb) + " will be freed";
-  foot->pack_start(*label("<small>" + esc(size_text) +
-                          ".  You will be asked for your password.</small>",
-                          "dim-label"),
-                   false, false);
+  auto* size_label = label("<small>" + esc(size_text) +
+                           ".  You will be asked for your password.</small>",
+                           "dim-label");
+  size_label->set_line_wrap(true);
+  size_label->set_width_chars(24);
+  size_label->set_max_width_chars(48);
+  foot->pack_start(*size_label, true, true);
   confirm->pack_start(*foot, false, false);
+  Gtk::CheckButton* cleanup = nullptr;
+  if (!extras.empty()) {
+    cleanup = Gtk::manage(new Gtk::CheckButton(
+        "Also remove unused packages: " + join(extras, ", ")));
+    cleanup->set_active(true);
+    cleanup->set_margin_top(6);
+    if (auto* lab = dynamic_cast<Gtk::Label*>(cleanup->get_child())) {
+      lab->set_line_wrap(true);
+      lab->set_width_chars(28);
+      lab->set_max_width_chars(46);
+    }
+    confirm->pack_start(*cleanup, false, false);
+  }
   body->pack_start(*confirm, false, false);
 
   // Progress view.
@@ -993,17 +1132,13 @@ void MainWindow::begin_transaction(const std::string& app_id, bool install,
   dialog->show_all();
   progress->hide();
 
-  struct Tx {
-    bool closed = false;
-    bool running = false;
-    std::shared_ptr<HelperClient> client;
-    sigc::connection pulse;
-  };
-  auto tx = std::make_shared<Tx>();
+  busy_ = std::make_shared<Operation>();
+  auto tx = busy_;
   const std::string verb = install ? "install" : "remove";
   const std::vector<Step> steps = plan.steps;
   const std::string id = app->id;
   const std::string name = app->name;
+  const std::string first_run = app->first_run;
   const std::string helper = helper_executable();
 
   auto append_log = [=](const std::string& line) {
@@ -1037,7 +1172,9 @@ void MainWindow::begin_transaction(const std::string& app_id, bool install,
   };
 
   dialog->signal_delete_event().connect([=](GdkEventAny*) {
-    if (tx->running && tx->client && tx->client->started_work()) {
+    if (tx->running && !tx->can_cancel) {
+      step_label->set_markup(
+          "<b>Packages are being unpacked, so this can't be cancelled.</b>");
       return true;
     }
     if (tx->client) {
@@ -1068,7 +1205,6 @@ void MainWindow::begin_transaction(const std::string& app_id, bool install,
           return;
         }
         tx->pulse.disconnect();
-        cancel->set_sensitive(false);
         step_label->set_markup("<b>Step " + std::to_string(n) + " of " + std::to_string(total) +
                                ":</b>  " + esc(summary));
       };
@@ -1085,6 +1221,15 @@ void MainWindow::begin_transaction(const std::string& app_id, bool install,
           append_log(line);
         }
       };
+      callbacks.on_phase = [=](const std::string& phase) {
+        if (tx->closed || phase != "dpkg") {
+          return;
+        }
+        tx->can_cancel = false;
+        cancel->set_sensitive(false);
+        cancel->set_tooltip_text("Packages are being unpacked. This will finish on its own.");
+        cancel->set_label("Can't cancel now");
+      };
       callbacks.on_done = [=](int code, const std::string& error) {
         if (tx->closed) {
           return;
@@ -1095,6 +1240,12 @@ void MainWindow::begin_transaction(const std::string& app_id, bool install,
           bar->set_fraction(1);
           bar->set_text("100%");
           close_dialog(true);
+          if (install && !first_run.empty()) {
+            Gtk::MessageDialog note(*this, name + " is installed", false, Gtk::MESSAGE_INFO,
+                                    Gtk::BUTTONS_OK, true);
+            note.set_secondary_text(first_run);
+            note.run();
+          }
           return;
         }
         if (error == "Cancelled.") {
@@ -1116,7 +1267,8 @@ void MainWindow::begin_transaction(const std::string& app_id, bool install,
       };
       tx->client = std::make_shared<HelperClient>(callbacks);
       std::string error;
-      if (!tx->client->start(verb, id, &error)) {
+      const bool do_cleanup = cleanup == nullptr || cleanup->get_active();
+      if (!tx->client->start(verb, id, &error, do_cleanup)) {
         tx->running = false;
         tx->pulse.disconnect();
         Gtk::MessageDialog message(*dialog, install ? "Could not install " + name
@@ -1130,7 +1282,7 @@ void MainWindow::begin_transaction(const std::string& app_id, bool install,
       tx->running = true;
       return;
     }
-    if (tx->running && tx->client && tx->client->started_work()) {
+    if (tx->running && !tx->can_cancel) {
       return;
     }
     if (tx->client) {
@@ -1156,6 +1308,112 @@ void MainWindow::begin_transaction(const std::string& app_id, bool install,
     bar->set_fraction(progress_preview);
     bar->set_text(std::to_string(static_cast<int>(progress_preview * 100)) + "%");
   }
+}
+
+void MainWindow::offer_repair(bool only_if_needed) {
+  if (busy_ && busy_->running) {
+    return;
+  }
+  const std::string audit = dpkg_audit_text();
+  if (only_if_needed && audit.empty()) {
+    return;
+  }
+  if (audit.empty()) {
+    Gtk::MessageDialog info(*this, "Package setup is already consistent", false, Gtk::MESSAGE_INFO,
+                            Gtk::BUTTONS_CLOSE, true);
+    info.set_secondary_text("dpkg does not report an interrupted install.");
+    info.run();
+    return;
+  }
+  std::string detail = audit;
+  if (detail.size() > 700) {
+    detail.resize(700);
+    detail += "…";
+  }
+  Gtk::MessageDialog ask(*this, "Package setup was interrupted", false, Gtk::MESSAGE_QUESTION,
+                         Gtk::BUTTONS_OK_CANCEL, true);
+  ask.set_secondary_text(
+      "dpkg did not finish configuring packages:\n\n" + detail +
+      "\n\nFinish that setup now? You will be asked for your password. "
+      "This step cannot be cancelled once it starts.");
+  if (ask.run() != Gtk::RESPONSE_OK) {
+    return;
+  }
+  auto* dialog = new Gtk::Dialog("Repair Package Setup", *this, true);
+  dialog->set_default_size(460, -1);
+  auto* area = dialog->get_content_area();
+  auto* body = Gtk::manage(new Gtk::Box(Gtk::ORIENTATION_VERTICAL, 8));
+  body->set_margin_top(16);
+  body->set_margin_bottom(12);
+  body->set_margin_start(16);
+  body->set_margin_end(16);
+  auto* title = label("<span size='x-large' weight='bold'>Finishing package setup…</span>");
+  auto* bar = Gtk::manage(new Gtk::ProgressBar());
+  bar->pulse();
+  body->pack_start(*title, false, false);
+  body->pack_start(*bar, false, false);
+  area->pack_start(*body, true, true);
+  auto* close = dialog->add_button("_Close", Gtk::RESPONSE_CLOSE);
+  close->set_sensitive(false);
+  dialog->show_all();
+  busy_ = std::make_shared<Operation>();
+  auto tx = busy_;
+  tx->running = true;
+  tx->can_cancel = false;
+  tx->pulse = Glib::signal_timeout().connect(
+      [bar] {
+        bar->pulse();
+        return true;
+      },
+      80);
+  HelperCallbacks callbacks;
+  callbacks.on_log = [](const std::string&) {};
+  callbacks.on_done = [=](int code, const std::string& error) {
+    if (tx->closed) {
+      return;
+    }
+    tx->running = false;
+    tx->pulse.disconnect();
+    bar->set_fraction(1);
+    close->set_sensitive(true);
+    if (code == 0) {
+      title->set_markup("<span size='x-large' weight='bold'>Package setup is finished</span>");
+      bar->set_text("Done");
+      return;
+    }
+    title->set_markup("<span size='x-large' weight='bold'>Package setup could not be finished</span>");
+    Gtk::MessageDialog message(*dialog, "Could not finish package setup", false, Gtk::MESSAGE_ERROR,
+                               Gtk::BUTTONS_CLOSE, true);
+    message.set_secondary_text(error.empty() ? "dpkg --configure -a failed." : error);
+    message.run();
+  };
+  tx->client = std::make_shared<HelperClient>(callbacks);
+  std::string error;
+  if (!tx->client->start("recover", "", &error)) {
+    tx->running = false;
+    tx->pulse.disconnect();
+    title->set_markup("<span size='x-large' weight='bold'>Package setup could not be started</span>");
+    close->set_sensitive(true);
+    Gtk::MessageDialog message(*dialog, "Could not start the repair", false, Gtk::MESSAGE_ERROR,
+                               Gtk::BUTTONS_CLOSE, true);
+    message.set_secondary_text(error);
+    message.run();
+  }
+  dialog->signal_response().connect([=](int) {
+    if (tx->running) {
+      return;
+    }
+    tx->closed = true;
+    dialog->hide();
+    Glib::signal_idle().connect_once([dialog] { delete dialog; });
+  });
+  dialog->signal_delete_event().connect([=](GdkEventAny*) {
+    if (tx->running) {
+      return true;
+    }
+    tx->closed = true;
+    return false;
+  });
 }
 
 }  // namespace sc

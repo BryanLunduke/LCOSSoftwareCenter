@@ -20,6 +20,7 @@ struct HelperCallbacks {
   std::function<void(double fraction)> on_progress;
   std::function<void(const std::string& line)> on_log;
   std::function<void(int code, const std::string& error)> on_done;
+  std::function<void(const std::string& phase)> on_phase;
 };
 
 class HelperClient : public std::enable_shared_from_this<HelperClient> {
@@ -27,9 +28,12 @@ class HelperClient : public std::enable_shared_from_this<HelperClient> {
   explicit HelperClient(HelperCallbacks callbacks);
   ~HelperClient();
 
-  bool start(const std::string& verb, const std::string& app_id, std::string* error);
+  // autoremove is used for remove. recover ignores app_id.
+  bool start(const std::string& verb, const std::string& app_id, std::string* error,
+             bool autoremove = true);
   void cancel();
   bool started_work() const { return started_work_; }
+  bool dpkg_phase() const { return dpkg_phase_; }
 
  private:
   bool on_io(Glib::IOCondition cond);
@@ -48,6 +52,7 @@ class HelperClient : public std::enable_shared_from_this<HelperClient> {
   bool finished_ = false;
   bool cancelled_ = false;
   bool started_work_ = false;
+  bool dpkg_phase_ = false;
   int exit_code_ = -1;
 };
 
