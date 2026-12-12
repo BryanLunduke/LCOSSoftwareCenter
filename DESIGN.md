@@ -12,7 +12,8 @@ There is no HeaderBar and no client-side decoration. Colours come from the activ
 theme (`@theme_*` names in the CSS). The few fixed colours are the amber "Alpha"
 accent, the red Remove button, the white text on the banner, and the monospace apt log.
 
-* **Sidebar:** Home, Installed, then 8 categories with counts.
+* **Sidebar:** Home, Installed, then 9 categories with counts. Terminal is
+  command-line programs only. Terminal emulators live under System Tools.
 * **Home:** a featured banner (Steam, Ladybird, LibreOffice, Lunduke City), then
   "LCOS Picks" and a "Games" row.
 * **Tiles:** a 64 px icon, the name, a two-line summary, and one chip for the
@@ -34,7 +35,11 @@ Apps the theme does not know get a drawn monogram. No logos are bundled.
 ## 2. Catalog (`data/catalog.ini`)
 
 GKeyFile. Featured, picks, categories, `[Repo id]` and `[App id]` groups, as in
-the original mockup. The full `brave-browser` package is not in the catalog.
+the original mockup. Categories, in sidebar order: Internet, Office, Graphics,
+Sound & Video, Games, Programming, Accessories, Terminal and System Tools.
+Terminal holds text-only programs. Lunduke Terminal, Cool Retro Term, XTerm and
+the other terminal emulators are System Tools, and the protected Xfce Terminal
+stays there too. The full `brave-browser` package is not in the catalog.
 Brave Origin stays, and it is removable. Ladybird uses the Ubuntu noble suite
 and keeps the alpha badge. Signing keys are stored under `/usr/share/keyrings`.
 

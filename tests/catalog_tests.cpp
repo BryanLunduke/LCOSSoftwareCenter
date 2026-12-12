@@ -60,7 +60,36 @@ int main() {
       ++user_apps;
     }
   }
-  check(user_apps >= 30 && user_apps <= 60, "30-60 curated apps");
+  check(user_apps >= 170 && user_apps <= 200, "curated app count");
+  check(catalog.categories().size() == 9, "nine categories");
+  check(catalog.category("terminal") != nullptr &&
+            catalog.category("terminal")->name == "Terminal",
+        "terminal category");
+  const App* htop = catalog.find("htop");
+  check(htop != nullptr && htop->category == "terminal" && !is_protected(*htop),
+        "htop is a removable terminal program");
+  const App* crt = catalog.find("cool-retro-term");
+  check(crt != nullptr && crt->category == "system", "cool retro term is a system tool");
+  const App* xfterm = catalog.find("xfce4-terminal");
+  check(xfterm != nullptr && xfterm->category == "system" && is_protected(*xfterm),
+        "xfce terminal stays protected in system tools");
+  const App* lterm = catalog.find("lunduke-terminal");
+  check(lterm != nullptr && lterm->category == "system" && lterm->source == SourceType::Lcos &&
+            !is_protected(*lterm),
+        "lunduke terminal is a removable LCOS system tool");
+  const App* remmina = catalog.find("remmina");
+  check(remmina != nullptr && remmina->packages.size() == 2 &&
+            remmina->packages[0] == "remmina" && remmina->packages[1] == "remmina-plugin-vnc",
+        "remmina installs the VNC plugin too");
+  for (const char* left_out : {"fish", "alacritty", "bat", "ripgrep", "fd-find", "konsole", "kitty",
+                               "pinta", "virtualbox", "veracrypt", "chromium", "brave-browser"}) {
+    check(catalog.find(left_out) == nullptr, std::string("left out ") + left_out);
+  }
+  for (const char* emulator : {"xterm", "rxvt-unicode", "lxterminal", "mate-terminal", "sakura",
+                               "stterm", "terminator"}) {
+    const App* app = catalog.find(emulator);
+    check(app != nullptr && app->category == "system", std::string(emulator) + " is a system tool");
+  }
   for (const char* must : {"steam", "brave-origin", "ladybird", "libreoffice"}) {
     check(catalog.find(must) != nullptr, std::string("catalog has ") + must);
   }
