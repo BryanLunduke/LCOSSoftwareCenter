@@ -14,7 +14,7 @@ Build-Depends: debhelper-compat (= 13),
 Package: lcos-software-center
 Architecture: any
 Depends: ${shlibs:Depends}, ${misc:Depends}, pkexec, curl, ca-certificates, gpgv
-Recommends: mate-polkit
+Recommends: xfce-polkit | polkit-1-auth-agent
 Description: Add and remove hand-picked software for LCOS
  A visual way to add and remove hand-picked software on the Lunduke
  Computer Operating System. Installs and removals go through pkexec
