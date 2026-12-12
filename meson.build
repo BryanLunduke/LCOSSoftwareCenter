@@ -1,7 +1,7 @@
 project(
   'lcos-software-center',
   'cpp',
-  version: '0.1.0',
+  version: '1.1.0',
   license: 'GPL-3.0-or-later',
   meson_version: '>=0.56.0',
   default_options: [
@@ -18,6 +18,8 @@ datadir = get_option('prefix') / get_option('datadir') / 'lcos-software-center'
 add_project_arguments(
   '-DLCOS_SC_DATADIR="' + datadir + '"',
   '-DLCOS_SC_SOURCE_DATADIR="' + meson.current_source_dir() / 'data' + '"',
+  '-DLCOS_SC_LIBEXECDIR="' + get_option('prefix') / get_option('libexecdir') + '"',
+  '-DLCOS_SC_VERSION="' + meson.project_version() + '"',
   language: 'cpp',
 )
 
@@ -25,14 +27,22 @@ sc_inc = include_directories('src')
 
 core_lib = static_library(
   'lcos_sc_core',
-  files('src/catalog.cpp', 'src/plan.cpp', 'src/mock_state.cpp'),
+  files(
+    'src/catalog.cpp',
+    'src/plan.cpp',
+    'src/safety.cpp',
+    'src/process.cpp',
+    'src/installed.cpp',
+    'src/aptinfo.cpp',
+    'src/style.cpp',
+  ),
   include_directories: sc_inc,
   dependencies: glib_dep,
 )
 
 executable(
   'lcos-software-center',
-  files('src/main.cpp', 'src/main_window.cpp', 'src/widgets.cpp'),
+  files('src/main.cpp', 'src/main_window.cpp', 'src/widgets.cpp', 'src/helper_client.cpp'),
   link_with: core_lib,
   include_directories: sc_inc,
   dependencies: [gtkmm_dep, glib_dep],
@@ -57,6 +67,25 @@ catalog_tests = executable(
   dependencies: glib_dep,
 )
 test('catalog', catalog_tests)
+
+safety_tests = executable(
+  'lcos-software-center-safety-tests',
+  files('tests/safety_tests.cpp'),
+  link_with: core_lib,
+  include_directories: sc_inc,
+  dependencies: glib_dep,
+)
+test('safety', safety_tests)
+
+gui_tests = executable(
+  'lcos-software-center-gui-tests',
+  files('tests/gui_tests.cpp', 'src/main_window.cpp', 'src/widgets.cpp', 'src/helper_client.cpp'),
+  link_with: core_lib,
+  include_directories: sc_inc,
+  dependencies: [gtkmm_dep, glib_dep],
+)
+# Skips with exit 77 when there is no display. The CSS check still runs first.
+test('gui', gui_tests, timeout: 60, is_parallel: false)
 
 install_data('data/catalog.ini', install_dir: datadir)
 install_data('data/org.lunduke.LcosSoftwareCenter.desktop',

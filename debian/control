@@ -1,0 +1,21 @@
+Source: lcos-software-center
+Section: x11
+Priority: optional
+Maintainer: LCOS <lcos@lunduke.com>
+Homepage: https://lunduke.com
+Standards-Version: 4.6.2
+Build-Depends: debhelper-compat (= 13),
+ meson,
+ ninja-build,
+ g++,
+ pkg-config,
+ libgtkmm-3.0-dev (>= 3.24)
+
+Package: lcos-software-center
+Architecture: any
+Depends: ${shlibs:Depends}, ${misc:Depends}, pkexec, curl, ca-certificates
+Description: LCOS Software Center
+ A visual way to add and remove hand-picked software on the Lunduke
+ Computer Operating System. Installs and removals go through pkexec
+ and apt. The helper accepts a catalog id only, never a package name
+ or a URL from the desktop session.

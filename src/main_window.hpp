@@ -3,7 +3,7 @@
 #pragma once
 
 #include "catalog.hpp"
-#include "mock_state.hpp"
+#include "installed.hpp"
 
 #include <gtkmm/applicationwindow.h>
 #include <gtkmm/box.h>
@@ -24,7 +24,7 @@ namespace sc {
 
 class MainWindow : public Gtk::ApplicationWindow {
  public:
-  MainWindow(Catalog* catalog, MockState* state, std::string state_path);
+  MainWindow(Catalog* catalog, InstalledIndex* state);
 
   // Page keys: "home", "installed", "cat:<id>", "app:<id>", "search:<text>".
   void navigate(const std::string& key, bool record = true);
@@ -53,8 +53,7 @@ class MainWindow : public Gtk::ApplicationWindow {
   void go_forward();
 
   Catalog* catalog_;
-  MockState* state_;
-  std::string state_path_;
+  InstalledIndex* state_;
   std::string current_;
   std::vector<std::string> back_;
   std::vector<std::string> forward_;
@@ -67,7 +66,6 @@ class MainWindow : public Gtk::ApplicationWindow {
   Gtk::ToolButton* forward_button_ = nullptr;
   Gtk::SearchEntry* search_ = nullptr;
   Gtk::Label status_left_;
-  Gtk::Label status_right_;
   int featured_index_ = 0;
   Gtk::Box* banner_slot_ = nullptr;
 };

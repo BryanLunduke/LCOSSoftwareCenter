@@ -1,0 +1,156 @@
+// SPDX-License-Identifier: GPL-3.0-or-later
+//
+// Opens the window when a display is available and checks the apt log is
+// monospace. Exits 77 when there is no display, after the CSS check, so
+// `meson test` skips it on a headless build.
+
+#include "catalog.hpp"
+#include "installed.hpp"
+#include "main_window.hpp"
+#include "style.hpp"
+
+#include <glib.h>
+#include <gtk/gtk.h>
+#include <gtkmm/application.h>
+#include <gtkmm/cssprovider.h>
+#include <gtkmm/label.h>
+
+#include <csignal>
+#include <cstdio>
+#include <cstdlib>
+#include <cstring>
+#include <functional>
+#include <string>
+#include <unistd.h>
+
+namespace {
+
+int failures = 0;
+
+void check(bool ok, const std::string& what) {
+  if (!ok) {
+    ++failures;
+    std::fprintf(stderr, "FAIL: %s\n", what.c_str());
+  }
+}
+
+void walk(GtkWidget* widget, const std::function<void(GtkWidget*)>& fn) {
+  if (widget == nullptr) {
+    return;
+  }
+  fn(widget);
+  if (GTK_IS_CONTAINER(widget)) {
+    GList* children = gtk_container_get_children(GTK_CONTAINER(widget));
+    for (GList* item = children; item != nullptr; item = item->next) {
+      walk(GTK_WIDGET(item->data), fn);
+    }
+    g_list_free(children);
+  }
+}
+
+}  // namespace
+
+int main(int argc, char** argv) {
+  const std::string css = lcos::sc::kCss;
+  check(css.find("textview.sc-log") != std::string::npos, "log css class");
+  check(css.find("font-family: monospace") != std::string::npos, "log css is monospace");
+  if (failures != 0) {
+    return 1;
+  }
+  if (g_getenv("DISPLAY") == nullptr && g_getenv("WAYLAND_DISPLAY") == nullptr) {
+    std::printf("skip: no display\n");
+    return 77;
+  }
+  if (g_getenv("GDK_BACKEND") == nullptr) {
+    g_setenv("GDK_BACKEND", "x11", FALSE);
+  }
+  // A set DISPLAY is not enough: package builds export one they cannot open.
+  if (!gtk_init_check(&argc, &argv)) {
+    std::printf("skip: cannot open display\n");
+    return 77;
+  }
+  // Don't hang a package build if the window never comes up.
+  std::signal(SIGALRM, [](int) { ::_exit(1); });
+  ::alarm(25);
+
+  auto app = Gtk::Application::create("org.lunduke.LcosSoftwareCenter.GuiTest",
+                                      Gio::APPLICATION_NON_UNIQUE);
+  app->signal_activate().connect([&] {
+    auto provider = Gtk::CssProvider::create();
+    provider->load_from_data(css);
+    Gtk::StyleContext::add_provider_for_screen(Gdk::Screen::get_default(), provider,
+                                               GTK_STYLE_PROVIDER_PRIORITY_APPLICATION);
+    lcos::sc::Catalog catalog;
+    std::string error;
+    const std::string path = std::string(LCOS_SC_SOURCE_DATADIR) + "/catalog.ini";
+    check(catalog.load(path, &error), "catalog loads in the gui test");
+    lcos::sc::InstalledIndex state;
+    state.refresh(catalog);
+    auto* window = new lcos::sc::MainWindow(&catalog, &state);
+    app->add_window(*window);
+    window->present();
+
+    bool saw_count = false;
+    bool saw_mock = false;
+    walk(GTK_WIDGET(window->gobj()), [&](GtkWidget* widget) {
+      if (!GTK_IS_LABEL(widget)) {
+        return;
+      }
+      const char* text = gtk_label_get_text(GTK_LABEL(widget));
+      if (text == nullptr) {
+        return;
+      }
+      if (std::strstr(text, "programs in the LCOS catalog") != nullptr) {
+        saw_count = true;
+      }
+      if (std::strstr(text, "Mockup") != nullptr) {
+        saw_mock = true;
+      }
+    });
+    check(saw_count, "status bar counts programs");
+    check(!saw_mock, "status bar does not say Mockup");
+
+    window->begin_transaction("libreoffice", true, 0.4);
+    bool saw_log = false;
+    bool mono = false;
+    GList* toplevels = gtk_window_list_toplevels();
+    for (GList* item = toplevels; item != nullptr; item = item->next) {
+      walk(GTK_WIDGET(item->data), [&](GtkWidget* widget) {
+        if (!GTK_IS_TEXT_VIEW(widget)) {
+          return;
+        }
+        saw_log = true;
+        GtkStyleContext* context = gtk_widget_get_style_context(widget);
+        check(gtk_style_context_has_class(context, "sc-log"), "log has sc-log");
+        check(gtk_style_context_has_class(context, "monospace"), "log has monospace class");
+        gtk_widget_realize(widget);
+        PangoContext* pango = gtk_widget_get_pango_context(widget);
+        PangoFontDescription* font = pango_context_get_font_description(pango);
+        const char* family = font != nullptr ? pango_font_description_get_family(font) : nullptr;
+        std::string name = family != nullptr ? family : "";
+        for (char& c : name) {
+          if (c >= 'A' && c <= 'Z') {
+            c = static_cast<char>(c - 'A' + 'a');
+          }
+        }
+        if (name.find("mono") != std::string::npos) {
+          mono = true;
+        } else {
+          std::fprintf(stderr, "log font family: '%s'\n", family != nullptr ? family : "(null)");
+        }
+      });
+    }
+    g_list_free(toplevels);
+    check(saw_log, "progress dialog has a log");
+    check(mono, "progress log uses a monospace font");
+
+    window->hide();
+    delete window;
+    app->quit();
+  });
+  const int code = app->run(argc, argv);
+  if (failures != 0) {
+    return 1;
+  }
+  return code;
+}

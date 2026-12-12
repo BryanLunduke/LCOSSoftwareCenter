@@ -61,8 +61,15 @@ int main() {
     }
   }
   check(user_apps >= 30 && user_apps <= 60, "30-60 curated apps");
-  for (const char* must : {"steam", "brave-browser", "brave-origin", "ladybird", "libreoffice"}) {
+  for (const char* must : {"steam", "brave-origin", "ladybird", "libreoffice"}) {
     check(catalog.find(must) != nullptr, std::string("catalog has ") + must);
+  }
+  check(catalog.find("brave-browser") == nullptr, "full brave-browser is not offered");
+  for (const auto& id : catalog.picks()) {
+    check(catalog.find(id) != nullptr, "pick exists: " + id);
+  }
+  for (const auto& id : catalog.featured()) {
+    check(catalog.find(id) != nullptr, "featured exists: " + id);
   }
 
   const App* steam = catalog.find("steam");
@@ -72,14 +79,34 @@ int main() {
     check(plan_has(plan, "steam_latest.deb"), "steam fetches Valve's .deb");
     check(plan_has(plan, "apt-get install -y /var/cache"), "steam installs the .deb via apt");
   }
-  const App* brave = catalog.find("brave-browser");
-  if (brave != nullptr) {
-    check(plan_has(plan_install(*brave, catalog), "brave-browser"), "brave via apt");
+  const App* origin = catalog.find("brave-origin");
+  if (origin != nullptr) {
+    check(!is_protected(*origin) && plan_remove(*origin).allowed, "brave origin is removable");
+    check(plan_has(plan_install(*origin, catalog), "brave-origin"), "origin via apt");
+    check(!plan_has(plan_install(*origin, catalog), "lcos-sc-fetch"),
+          "origin uses the preconfigured Brave repo");
   }
   const App* ladybird = catalog.find("ladybird");
   if (ladybird != nullptr) {
     check(ladybird->experimental, "ladybird flagged alpha");
-    check(plan_has(plan_install(*ladybird, catalog), "ladybird.asc"), "ladybird adds key");
+    const Plan plan = plan_install(*ladybird, catalog);
+    check(plan_has(plan, "ladybird.asc"), "ladybird adds key");
+    check(plan_has(plan, "/usr/share/keyrings/"), "ladybird key goes in /usr/share/keyrings");
+    bool noble = false;
+    for (const auto& step : plan.steps) {
+      if (step.summary.find("noble") != std::string::npos) {
+        noble = true;
+      }
+    }
+    check(noble, "ladybird uses the Ubuntu noble suite");
+  }
+  for (const auto& app : catalog.apps()) {
+    const Plan plan = plan_install(app, catalog);
+    check(!plan_has(plan, "--add-architecture"), app.id + " does not enable a foreign architecture");
+    check(!plan_has(plan, "purge"), app.id + " install never purges");
+    if (!is_protected(app)) {
+      check(!plan_has(plan_remove(app), "purge"), app.id + " remove never purges");
+    }
   }
   const App* thunar = catalog.find("thunar");
   check(thunar != nullptr && is_protected(*thunar), "thunar protected");

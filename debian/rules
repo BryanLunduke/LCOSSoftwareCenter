@@ -1,0 +1,12 @@
+#!/usr/bin/make -f
+export DEB_BUILD_MAINT_OPTIONS = hardening=+all
+export CC=gcc
+export CXX=g++
+
+%:
+	dh $@
+
+# Ubuntu 24.04's dwz rejects the .debug_addr section GCC 13 emits.
+# Skipping the size optimization keeps the package buildable there and on trixie.
+override_dh_dwz:
+	true

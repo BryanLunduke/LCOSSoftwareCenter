@@ -1,0 +1,8 @@
+lcos-software-center (1.1.0-1) unstable; urgency=medium
+
+  * First release of the LCOS Software Center.
+  * Install and remove curated programs through pkexec and apt.
+  * Devuan and LCOS packages, vendor apt repositories (deb822, signed-by)
+    and Valve's Steam .deb. Removals are checked against apt before they run.
+
+ -- LCOS <lcos@lunduke.com>  Sat, 12 Dec 2026 06:30:00 +0000

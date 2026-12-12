@@ -2,8 +2,12 @@
 
 #include "main_window.hpp"
 
+#include "aptinfo.hpp"
+#include "helper_client.hpp"
 #include "plan.hpp"
 #include "widgets.hpp"
+
+#include <glibmm/spawn.h>
 
 #include <glibmm/main.h>
 #include <glibmm/markup.h>
@@ -56,6 +60,39 @@ Gtk::Image* icon(const std::string& name, int px) {
   return image;
 }
 
+struct Shown {
+  std::string version;
+  long disk_kb = 0;
+  long download_bytes = 0;
+};
+
+Shown shown_facts(const App& app, const InstalledIndex& state) {
+  Shown shown;
+  shown.version = app.version;
+  shown.disk_kb = app.installed_kb;
+  shown.download_bytes = app.download_bytes;
+  if (state.installed(app.id)) {
+    if (state.disk_kb(app) > 0) {
+      shown.disk_kb = state.disk_kb(app);
+    }
+    if (!state.version(app).empty()) {
+      shown.version = state.version(app);
+    }
+    return shown;
+  }
+  const Candidate live = apt_candidate(app.packages);
+  if (!live.version.empty()) {
+    shown.version = live.version;
+  }
+  if (live.installed_kb > 0) {
+    shown.disk_kb = live.installed_kb;
+  }
+  if (live.download_bytes > 0) {
+    shown.download_bytes = live.download_bytes;
+  }
+  return shown;
+}
+
 Gtk::Widget* section_title(const std::string& text) {
   auto* box = Gtk::manage(new Gtk::Box(Gtk::ORIENTATION_VERTICAL, 4));
   box->pack_start(*label("<b>" + esc(text) + "</b>", "sc-section"), false, false);
@@ -68,8 +105,8 @@ Gtk::Widget* section_title(const std::string& text) {
 
 }  // namespace
 
-MainWindow::MainWindow(Catalog* catalog, MockState* state, std::string state_path)
-    : catalog_(catalog), state_(state), state_path_(std::move(state_path)) {
+MainWindow::MainWindow(Catalog* catalog, InstalledIndex* state)
+    : catalog_(catalog), state_(state) {
   set_title("LCOS Software Center");
   set_icon_name("system-software-install");
   set_default_size(1180, 740);
@@ -89,7 +126,6 @@ MainWindow::MainWindow(Catalog* catalog, MockState* state, std::string state_pat
   status->get_style_context()->add_class("sc-statusbar");
   status_left_.set_xalign(0);
   status->pack_start(status_left_, true, true);
-  status->pack_end(status_right_, false, false);
   root_.pack_start(*Gtk::manage(new Gtk::Separator()), false, false);
   root_.pack_start(*status, false, false);
   show_all_children();
@@ -111,10 +147,8 @@ Gtk::MenuBar* MainWindow::build_menu() {
     menu->append(*item);
   };
   auto* file = add_menu("_File");
-  add_item(file, "_Refresh Catalog", [this] { update_status(); });
-  add_item(file, "Reset _Demo Data", [this] {
-    state_->reset(*catalog_);
-    state_->save(state_path_);
+  add_item(file, "_Refresh", [this] {
+    state_->refresh(*catalog_);
     navigate(current_, false);
   });
   file->append(*Gtk::manage(new Gtk::SeparatorMenuItem()));
@@ -136,18 +170,43 @@ Gtk::MenuBar* MainWindow::build_menu() {
     dialog.set_secondary_text(
         "Devuan archive and LCOS archive (always on)\n"
         "Brave Software apt repository (set up on LCOS for Brave Origin)\n"
-        "Ladybird apt repository (added when you install Ladybird)\n"
+        "Ladybird apt repository (added when you install Ladybird, Ubuntu noble builds)\n"
         "Valve Steam repository (added by Valve's steam_latest.deb)\n\n"
-        "Mockup: nothing is changed.");
+        "Installing or removing a program asks for your password and runs apt.");
     dialog.run();
   });
-  add_item(software, "Open _Synaptic (Advanced)…", [] {});
+  add_item(software, "Open _Synaptic (Advanced)…", [this] {
+    const char* found = nullptr;
+    for (const char* bin : {"/usr/bin/synaptic-pkexec", "/usr/bin/synaptic"}) {
+      if (g_file_test(bin, G_FILE_TEST_IS_EXECUTABLE)) {
+        found = bin;
+        break;
+      }
+    }
+    if (found == nullptr) {
+      Gtk::MessageDialog dialog(*this, "Synaptic is not installed", false, Gtk::MESSAGE_INFO,
+                                Gtk::BUTTONS_CLOSE, true);
+      dialog.set_secondary_text(
+          "Synaptic is the advanced package tool. You can add it from System Tools, then open "
+          "it from the menu.");
+      dialog.run();
+      return;
+    }
+    try {
+      Glib::spawn_async("", std::vector<std::string>{found}, Glib::SPAWN_SEARCH_PATH);
+    } catch (const Glib::Error& ex) {
+      Gtk::MessageDialog dialog(*this, "Synaptic could not be opened", false, Gtk::MESSAGE_ERROR,
+                                Gtk::BUTTONS_CLOSE, true);
+      dialog.set_secondary_text(ex.what());
+      dialog.run();
+    }
+  });
   auto* help = add_menu("_Help");
   add_item(help, "_About LCOS Software Center", [this] {
     Gtk::AboutDialog about;
     about.set_transient_for(*this);
     about.set_program_name("LCOS Software Center");
-    about.set_version("0.1.0 (mockup)");
+    about.set_version(LCOS_SC_VERSION);
     about.set_logo_icon_name("system-software-install");
     about.set_comments("Add and remove software for the Lunduke Computer Operating System.");
     about.set_license_type(Gtk::LICENSE_GPL_3_0);
@@ -348,7 +407,6 @@ void MainWindow::update_status() {
   }
   status_left_.set_text(std::to_string(available) + " programs in the LCOS catalog  ·  " +
                         std::to_string(installed) + " installed");
-  status_right_.set_markup("<i>Mockup: nothing is really installed or removed</i>");
 }
 
 Gtk::Widget* MainWindow::build_page_header(const std::string& icon_name,
@@ -604,6 +662,7 @@ Gtk::Widget* MainWindow::build_detail(const std::string& id) {
     return page;
   }
   const bool installed = state_->installed(app->id);
+  const Shown facts = shown_facts(*app, *state_);
   // Header card.
   auto* card = Gtk::manage(new Gtk::Box(Gtk::ORIENTATION_HORIZONTAL, 20));
   card->get_style_context()->add_class("sc-card");
@@ -639,11 +698,11 @@ Gtk::Widget* MainWindow::build_detail(const std::string& id) {
   action->pack_start(*build_action_button(*app, true), false, false);
   std::string size_line;
   if (installed) {
-    size_line = "Installed  ·  uses " + format_size_kb(app->installed_kb);
-  } else if (app->download_bytes > 0) {
-    size_line = format_size_kb(app->download_bytes / 1024) + " download";
+    size_line = "Installed  ·  uses " + format_size_kb(facts.disk_kb);
+  } else if (facts.download_bytes > 0) {
+    size_line = format_size_kb(facts.download_bytes / 1024) + " download";
   } else {
-    size_line = format_size_kb(app->installed_kb) + " on disk";
+    size_line = format_size_kb(facts.disk_kb) + " on disk";
   }
   action->pack_start(*label("<small>" + esc(size_line) + "</small>", "dim-label", 0.5f), false,
                      false);
@@ -700,11 +759,11 @@ Gtk::Widget* MainWindow::build_detail(const std::string& id) {
     grid->attach(*v, 1, row, 1, 1);
     ++row;
   };
-  add("Version", app->version);
-  if (app->download_bytes > 0) {
-    add("Download", format_size_kb(app->download_bytes / 1024));
+  add("Version", facts.version.empty() ? app->version : facts.version);
+  if (facts.download_bytes > 0) {
+    add("Download", format_size_kb(facts.download_bytes / 1024));
   }
-  add("Installed size", format_size_kb(app->installed_kb));
+  add("Installed size", format_size_kb(facts.disk_kb));
   add("Source", source_long(*app, *catalog_));
   add(app->packages.size() > 1 ? "Packages" : "Package", join(app->packages, ", "));
   if (app->source == SourceType::VendorRepo) {
@@ -747,7 +806,8 @@ Gtk::Widget* MainWindow::build_installed() {
       core.push_back(&app);
     } else {
       mine.push_back(&app);
-      total += app.installed_kb;
+      const long kb = state_->disk_kb(app);
+      total += kb > 0 ? kb : app.installed_kb;
     }
   }
   std::sort(mine.begin(), mine.end(), [](const App* a, const App* b) {
@@ -779,8 +839,8 @@ Gtk::Widget* MainWindow::build_installed() {
       auto* src = label("<small>" + esc(source_short(*app)) + "</small>", "dim-label", 1.0f);
       src->set_size_request(130, -1);
       row->pack_start(*src, false, false);
-      auto* size = label("<small>" + esc(format_size_kb(app->installed_kb)) + "</small>",
-                         "dim-label", 1.0f);
+      const long row_kb = state_->disk_kb(*app) > 0 ? state_->disk_kb(*app) : app->installed_kb;
+      auto* size = label("<small>" + esc(format_size_kb(row_kb)) + "</small>", "dim-label", 1.0f);
       size->set_size_request(70, -1);
       row->pack_start(*size, false, false);
       if (is_protected(*app)) {
@@ -812,12 +872,18 @@ Gtk::Widget* MainWindow::build_installed() {
   page->pack_start(*make_list(mine), false, false);
   page->pack_start(*section_title("Part of LCOS"), false, false);
   auto* hint = label("These keep LCOS running, so the Software Center will not remove them. "
-                     "Neither will it remove anything apt marks as essential or required.",
+                     "Neither will it remove anything apt marks as essential, required or important.",
                      "dim-label");
   hint->set_line_wrap(true);
   hint->set_margin_bottom(8);
   page->pack_start(*hint, false, false);
-  page->pack_start(*make_list(core), false, false);
+  if (core.empty()) {
+    page->pack_start(*label("None of the protected LCOS components are installed on this computer.",
+                            "dim-label"),
+                     false, false);
+  } else {
+    page->pack_start(*make_list(core), false, false);
+  }
   return page;
 }
 
@@ -879,11 +945,12 @@ void MainWindow::begin_transaction(const std::string& app_id, bool install,
   auto* foot = Gtk::manage(new Gtk::Box(Gtk::ORIENTATION_HORIZONTAL, 8));
   foot->set_margin_top(8);
   foot->pack_start(*icon("dialog-password", 16), false, false);
-  std::string size_text = install ? (app->download_bytes > 0
-                                         ? format_size_kb(app->download_bytes / 1024) + " download, "
+  const Shown facts = shown_facts(*app, *state_);
+  std::string size_text = install ? (facts.download_bytes > 0
+                                         ? format_size_kb(facts.download_bytes / 1024) + " download, "
                                          : std::string()) +
-                                        format_size_kb(app->installed_kb) + " of disk space"
-                                  : format_size_kb(app->installed_kb) + " will be freed";
+                                        format_size_kb(facts.disk_kb) + " of disk space"
+                                  : format_size_kb(facts.disk_kb) + " will be freed";
   foot->pack_start(*label("<small>" + esc(size_text) +
                           ".  You will be asked for your password.</small>",
                           "dim-label"),
@@ -902,6 +969,8 @@ void MainWindow::begin_transaction(const std::string& app_id, bool install,
   auto* log_view = Gtk::manage(new Gtk::TextView());
   log_view->set_editable(false);
   log_view->set_monospace(true);
+  log_view->get_style_context()->add_class("sc-log");
+  log_view->set_wrap_mode(Gtk::WRAP_WORD_CHAR);
   log_view->set_cursor_visible(false);
   log_view->set_left_margin(6);
   log_view->set_top_margin(4);
@@ -924,99 +993,168 @@ void MainWindow::begin_transaction(const std::string& app_id, bool install,
   dialog->show_all();
   progress->hide();
 
-  struct Run {
-    double fraction = 0;
-    size_t step = 0;
-    bool frozen = false;
-    sigc::connection timer;
+  struct Tx {
+    bool closed = false;
+    bool running = false;
+    std::shared_ptr<HelperClient> client;
+    sigc::connection pulse;
   };
-  auto run = std::make_shared<Run>();
+  auto tx = std::make_shared<Tx>();
   const std::string verb = install ? "install" : "remove";
   const std::vector<Step> steps = plan.steps;
   const std::string id = app->id;
   const std::string name = app->name;
+  const std::string helper = helper_executable();
 
-  auto start = [=]() {
+  auto append_log = [=](const std::string& line) {
+    auto buffer = log_view->get_buffer();
+    buffer->insert(buffer->end(), line + "\n");
+    auto end = buffer->end();
+    log_view->scroll_to(end);
+  };
+  auto close_dialog = [=](bool refresh) {
+    if (tx->closed) {
+      return;
+    }
+    tx->closed = true;
+    tx->running = false;
+    tx->pulse.disconnect();
+    dialog->hide();
+    Glib::signal_idle().connect_once([=] {
+      delete dialog;
+      if (refresh) {
+        state_->refresh(*catalog_);
+        navigate(current_, false);
+      }
+    });
+  };
+  auto show_progress = [=]() {
     confirm->hide();
     progress->show();
     go->hide();
     title->set_markup("<span size='x-large' weight='bold'>" +
                       esc((install ? "Installing " : "Removing ") + name + "…") + "</span>");
-    auto buffer = log_view->get_buffer();
-    buffer->set_text("$ pkexec /usr/libexec/lcos-software-center-priv " + verb + " " + id +
-                     "\n[mock] authorised as root\n");
-    run->timer = Glib::signal_timeout().connect(
-        [=]() {
-          if (run->frozen) {
-            return true;
-          }
-          run->fraction = std::min(1.0, run->fraction + 0.012);
-          const size_t step = std::min(steps.size() - 1,
-                                       static_cast<size_t>(run->fraction * steps.size()));
-          if (step != run->step || run->fraction <= 0.013) {
-            run->step = step;
-            if (!steps[step].argv.empty()) {
-              buffer->insert(buffer->end(), "# " + shell_quote_argv(steps[step].argv) + "\n");
-            }
-          }
-          step_label->set_markup("<b>Step " + std::to_string(step + 1) + " of " +
-                                 std::to_string(steps.size()) + ":</b>  " +
-                                 esc(steps[step].summary));
-          bar->set_fraction(run->fraction);
-          bar->set_text(std::to_string(static_cast<int>(run->fraction * 100)) + "%");
-          if (run->fraction >= 1.0) {
-            state_->set_installed(id, install);
-            state_->save(state_path_);
-            dialog->response(Gtk::RESPONSE_ACCEPT);
-            return false;
-          }
-          return true;
-        },
-        60);
   };
+
+  dialog->signal_delete_event().connect([=](GdkEventAny*) {
+    if (tx->running && tx->client && tx->client->started_work()) {
+      return true;
+    }
+    if (tx->client) {
+      tx->client->cancel();
+    }
+    close_dialog(false);
+    return true;
+  });
 
   dialog->signal_response().connect([=](int response) {
     if (response == Gtk::RESPONSE_OK) {
-      start();
+      if (tx->running || progress_preview >= 0) {
+        return;
+      }
+      show_progress();
+      append_log("$ pkexec " + helper + " " + verb + " " + id);
+      step_label->set_markup("<b>Waiting for permission…</b>");
+      bar->pulse();
+      tx->pulse = Glib::signal_timeout().connect(
+          [=]() {
+            bar->pulse();
+            return true;
+          },
+          80);
+      HelperCallbacks callbacks;
+      callbacks.on_step = [=](int n, int total, const std::string& summary) {
+        if (tx->closed) {
+          return;
+        }
+        tx->pulse.disconnect();
+        cancel->set_sensitive(false);
+        step_label->set_markup("<b>Step " + std::to_string(n) + " of " + std::to_string(total) +
+                               ":</b>  " + esc(summary));
+      };
+      callbacks.on_progress = [=](double fraction) {
+        if (tx->closed) {
+          return;
+        }
+        tx->pulse.disconnect();
+        bar->set_fraction(fraction);
+        bar->set_text(std::to_string(static_cast<int>(fraction * 100)) + "%");
+      };
+      callbacks.on_log = [=](const std::string& line) {
+        if (!tx->closed) {
+          append_log(line);
+        }
+      };
+      callbacks.on_done = [=](int code, const std::string& error) {
+        if (tx->closed) {
+          return;
+        }
+        tx->running = false;
+        tx->pulse.disconnect();
+        if (code == 0) {
+          bar->set_fraction(1);
+          bar->set_text("100%");
+          close_dialog(true);
+          return;
+        }
+        if (error == "Cancelled.") {
+          close_dialog(false);
+          return;
+        }
+        expander->set_expanded(true);
+        cancel->set_label("_Close");
+        cancel->set_sensitive(true);
+        title->set_markup("<span size='x-large' weight='bold'>" +
+                          esc(std::string("Could not ") + (install ? "install " : "remove ") + name) +
+                          "</span>");
+        step_label->set_markup("<b>" + esc(error) + "</b>");
+        Gtk::MessageDialog message(*dialog, install ? "Could not install " + name
+                                                    : "Could not remove " + name,
+                                   false, Gtk::MESSAGE_ERROR, Gtk::BUTTONS_CLOSE, true);
+        message.set_secondary_text(error);
+        message.run();
+      };
+      tx->client = std::make_shared<HelperClient>(callbacks);
+      std::string error;
+      if (!tx->client->start(verb, id, &error)) {
+        tx->running = false;
+        tx->pulse.disconnect();
+        Gtk::MessageDialog message(*dialog, install ? "Could not install " + name
+                                                    : "Could not remove " + name,
+                                   false, Gtk::MESSAGE_ERROR, Gtk::BUTTONS_CLOSE, true);
+        message.set_secondary_text(error);
+        message.run();
+        cancel->set_label("_Close");
+        return;
+      }
+      tx->running = true;
       return;
     }
-    run->timer.disconnect();
-    dialog->hide();
-    Glib::signal_idle().connect_once([=] {
-      delete dialog;
-      navigate(current_, false);
-    });
+    if (tx->running && tx->client && tx->client->started_work()) {
+      return;
+    }
+    if (tx->client) {
+      tx->client->cancel();
+    }
+    close_dialog(false);
   });
 
-  if (progress_preview >= 0) {
-    start();
-    run->fraction = progress_preview;
+  if (progress_preview >= 0 && !steps.empty()) {
+    show_progress();
     expander->set_expanded(true);
-    // Fill the log as far as the preview point, then hold still.
-    auto buffer = log_view->get_buffer();
-    const size_t upto = std::min(steps.size() - 1,
-                                 static_cast<size_t>(progress_preview * steps.size()));
+    cancel->set_sensitive(false);
+    append_log("$ pkexec " + helper + " " + verb + " " + id);
+    const size_t upto =
+        std::min(steps.size() - 1, static_cast<size_t>(progress_preview * steps.size()));
     for (size_t i = 0; i <= upto; ++i) {
       if (!steps[i].argv.empty()) {
-        buffer->insert(buffer->end(), "# " + shell_quote_argv(steps[i].argv) + "\n");
+        append_log("# " + shell_quote_argv(steps[i].argv));
       }
     }
-    if (install && app->source == SourceType::Devuan) {
-      buffer->insert(buffer->end(),
-                     "Reading package lists... Done\nBuilding dependency tree... Done\n"
-                     "The following NEW packages will be installed:\n  " +
-                         join(app->packages, " ") +
-                         " libreoffice-core libreoffice-calc\n  libreoffice-impress "
-                         "libreoffice-draw libreoffice-math ...\nGet:14 "
-                         "http://deb.devuan.org/merged excalibur/main amd64 "
-                         "libreoffice-core ...\n");
-    }
-    run->step = upto;
     step_label->set_markup("<b>Step " + std::to_string(upto + 1) + " of " +
                            std::to_string(steps.size()) + ":</b>  " + esc(steps[upto].summary));
     bar->set_fraction(progress_preview);
     bar->set_text(std::to_string(static_cast<int>(progress_preview * 100)) + "%");
-    run->frozen = true;
   }
 }
 

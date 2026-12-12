@@ -2,6 +2,8 @@
 
 #include "plan.hpp"
 
+#include "safety.hpp"
+
 namespace lcos {
 namespace sc {
 
@@ -42,17 +44,13 @@ Plan plan_install(const App& app, const Catalog& catalog) {
       break;
     }
     case SourceType::VendorDeb: {
-      if (!app.foreign_arch.empty()) {
-        plan.steps.push_back({"Turn on " + app.foreign_arch + " (32-bit) packages",
-                              {"dpkg", "--add-architecture", app.foreign_arch}});
-      }
+      // Steam's .deb asks for i386 libraries on first launch. Do not enable
+      // a foreign architecture here, even if the catalog mentions one.
       plan.steps.push_back({"Refresh the package lists", {"apt-get", "update"}});
       plan.steps.push_back({"Download the latest package from " + host_of(app.deb_url),
-                            {"lcos-sc-fetch", app.deb_url, "/var/cache/lcos-software-center/" +
-                                                               app.id + ".deb"}});
+                            {"lcos-sc-fetch", app.deb_url, cache_deb_path(app.id)}});
       plan.steps.push_back({"Install it with apt (dependencies resolved automatically)",
-                            {"apt-get", "install", "-y",
-                             "/var/cache/lcos-software-center/" + app.id + ".deb"}});
+                            {"apt-get", "install", "-y", cache_deb_path(app.id)}});
       if (!app.adds_repo.empty()) {
         plan.steps.push_back({"Future updates come from the vendor's repository (" +
                                   app.adds_repo + ")",
@@ -73,8 +71,9 @@ Plan plan_remove(const App& app) {
   }
   std::vector<std::string> argv = {"apt-get", "remove", "-y"};
   argv.insert(argv.end(), app.packages.begin(), app.packages.end());
-  plan.steps.push_back({"Check that nothing protected would be removed",
-                        {"apt-get", "-s", "remove"}});
+  std::vector<std::string> simulate = {"apt-get", "-s", "remove"};
+  simulate.insert(simulate.end(), app.packages.begin(), app.packages.end());
+  plan.steps.push_back({"Check that nothing protected would be removed", simulate});
   plan.steps.push_back({"Remove " + join(app.packages, ", ") + " (your files and settings stay)",
                         argv});
   plan.steps.push_back({"Clean up packages nothing needs any more", {"apt-get", "autoremove", "-y"}});
