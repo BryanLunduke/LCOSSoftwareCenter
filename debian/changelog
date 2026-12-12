@@ -1,3 +1,13 @@
+lcos-software-center (1.1.0-2) unstable; urgency=medium
+
+  * Add a Terminal category for command-line programs, and move htop into it.
+  * Move Cool Retro Term to System Tools, with the other terminal emulators,
+    including Lunduke Terminal from the LCOS archive.
+  * Add the approved Devuan excalibur programs across the existing categories.
+    Remmina also installs remmina-plugin-vnc.
+
+ -- LCOS <lcos@lunduke.com>  Sat, 12 Dec 2026 16:10:00 +0000
+
 lcos-software-center (1.1.0-1) unstable; urgency=medium
 
   * First release of the LCOS Software Center.
