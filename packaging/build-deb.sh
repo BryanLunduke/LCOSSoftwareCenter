@@ -1,5 +1,5 @@
 #!/bin/sh
-# Build lcos-software-center_1.1.0-1_<arch>.deb with dpkg-buildpackage.
+# Build lcos-software-center_1.1.0-2_<arch>.deb with dpkg-buildpackage.
 set -eu
 
 ROOT="$(CDPATH= cd -- "$(dirname "$0")/.." && pwd)"
