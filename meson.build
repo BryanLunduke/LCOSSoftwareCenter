@@ -90,6 +90,16 @@ test('gui', gui_tests, timeout: 60, is_parallel: false)
 install_data('data/catalog.ini', install_dir: datadir)
 install_data('data/org.lunduke.LcosSoftwareCenter.desktop',
              install_dir: get_option('datadir') / 'applications')
+
+# Hand-tuned hicolor PNGs. There is deliberately no scalable SVG: GTK would prefer it
+# over the pixel-aligned small sizes. The SVG sources live in data/icons/source/.
+foreach size : ['16', '22', '24', '32', '48', '64', '128', '256', '512']
+  dim = size + 'x' + size
+  install_data(
+    'data/icons/hicolor' / dim / 'apps' / 'org.lunduke.LcosSoftwareCenter.png',
+    install_dir: get_option('datadir') / 'icons' / 'hicolor' / dim / 'apps',
+  )
+endforeach
 configure_file(
   input: 'data/org.lunduke.lcos-software-center.policy.in',
   output: 'org.lunduke.lcos-software-center.policy',

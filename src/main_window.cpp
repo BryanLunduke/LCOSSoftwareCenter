@@ -108,7 +108,7 @@ Gtk::Widget* section_title(const std::string& text) {
 MainWindow::MainWindow(Catalog* catalog, InstalledIndex* state)
     : catalog_(catalog), state_(state) {
   set_title("LCOS Software Center");
-  set_icon_name("system-software-install");
+  set_icon_name("org.lunduke.LcosSoftwareCenter");
   set_default_size(1180, 740);
   add(root_);
   root_.pack_start(*build_menu(), false, false);
@@ -207,7 +207,7 @@ Gtk::MenuBar* MainWindow::build_menu() {
     about.set_transient_for(*this);
     about.set_program_name("LCOS Software Center");
     about.set_version(LCOS_SC_VERSION);
-    about.set_logo_icon_name("system-software-install");
+    about.set_logo_icon_name("org.lunduke.LcosSoftwareCenter");
     about.set_comments("Add and remove software for the Lunduke Computer Operating System.");
     about.set_license_type(Gtk::LICENSE_GPL_3_0);
     about.set_website("https://lunduke.com/lcos.html");

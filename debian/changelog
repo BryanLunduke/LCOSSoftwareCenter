@@ -5,8 +5,12 @@ lcos-software-center (1.1.0-2) unstable; urgency=medium
     including Lunduke Terminal from the LCOS archive.
   * Add the approved Devuan excalibur programs across the existing categories.
     Remmina also installs remmina-plugin-vnc.
+  * Add the application icon (a retail software box with a floppy disk in a
+    window) as hicolor PNGs at 16, 22, 24, 32, 48, 64, 128, 256 and 512 px.
+  * The desktop entry, the window and the About dialog now use
+    org.lunduke.LcosSoftwareCenter instead of the generic system-software-install.
 
- -- LCOS <lcos@lunduke.com>  Sat, 12 Dec 2026 16:10:00 +0000
+ -- LCOS <lcos@lunduke.com>  Sat, 12 Dec 2026 16:30:00 +0000
 
 lcos-software-center (1.1.0-1) unstable; urgency=medium
 
