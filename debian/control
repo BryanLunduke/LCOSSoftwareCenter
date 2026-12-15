@@ -1,7 +1,7 @@
 Source: lcos-software-center
 Section: x11
 Priority: optional
-Maintainer: LCOS <lcos@lunduke.com>
+Maintainer: Lunduke Journal <bryan@lunduke.com>
 Homepage: https://lunduke.com
 Standards-Version: 4.6.2
 Build-Depends: debhelper-compat (= 13),

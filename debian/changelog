@@ -1,3 +1,14 @@
+lcos-software-center (1.1.0-5) unstable; urgency=medium
+
+  * Catalog: add Lunduke Calculator (lunduke-calculator, from the LCOS
+    archive) as a default program in Utilities. It replaces Galculator on
+    new LCOS 1.1 images.
+  * Catalog: Galculator is no longer a default program and no longer says
+    it ships with LCOS. It stays in the catalog and can still be installed
+    or removed. Systems upgraded from 1.0.x keep it installed.
+
+ -- Lunduke Journal <bryan@lunduke.com>  Tue, 15 Dec 2026 11:53:49 -0600
+
 lcos-software-center (1.1.0-4) unstable; urgency=medium
 
   * Recommend xfce-polkit | polkit-1-auth-agent instead of mate-polkit.
