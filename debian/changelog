@@ -7,7 +7,7 @@ lcos-software-center (1.1.0-5) unstable; urgency=medium
     it ships with LCOS. It stays in the catalog and can still be installed
     or removed. Systems upgraded from 1.0.x keep it installed.
 
- -- LCOS <lcos@lunduke.com>  Tue, 15 Dec 2026 11:53:49 -0600
+ -- Lunduke Journal <bryan@lunduke.com>  Tue, 15 Dec 2026 11:53:49 -0600
 
 lcos-software-center (1.1.0-4) unstable; urgency=medium
 
