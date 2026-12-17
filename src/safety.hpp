@@ -87,6 +87,13 @@ std::vector<std::string> parse_apt_package_list(const std::string& apt_output, c
 // Empty when the log has no fetch failure. Otherwise a sentence for a dialog.
 std::string repository_fetch_error(const std::string& apt_output);
 
+// Removes the base distribution's codename from text that is shown to the
+// user (apt output in the log and in error details). "excalibur-backports"
+// becomes "backports", "excalibur-security" becomes "security", and a bare
+// "excalibur" becomes "release". Matching ignores case. URLs, hosts and the
+// rest of the message are kept, so the details stay useful.
+std::string hide_base_codename(const std::string& text);
+
 bool host_is_or_subdomain(const std::string& host, const std::string& parent);
 // https only, no userinfo, port 443 or omitted, host matches one parent.
 bool url_host_allowed(const std::string& url, const std::vector<std::string>& parents);

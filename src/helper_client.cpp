@@ -212,7 +212,7 @@ void HelperClient::handle_line(const std::string& raw) {
   }
   if (event.kind == HelperLineKind::Error) {
     started_work_ = true;
-    error_ = one_line(event.text);
+    error_ = hide_base_codename(one_line(event.text));
     if (cb_.on_log) {
       cb_.on_log(error_);
     }
@@ -235,7 +235,7 @@ void HelperClient::handle_line(const std::string& raw) {
   if (!event.text.empty()) {
     started_work_ = true;
     if (cb_.on_log) {
-      cb_.on_log(event.text);
+      cb_.on_log(hide_base_codename(event.text));
     }
   }
 }

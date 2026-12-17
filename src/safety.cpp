@@ -649,6 +649,35 @@ std::string repository_fetch_error(const std::string& apt_output) {
   return message;
 }
 
+std::string hide_base_codename(const std::string& text) {
+  static const std::string kCodename = "excalibur";
+  std::string out;
+  out.reserve(text.size());
+  size_t i = 0;
+  while (i < text.size()) {
+    bool match = i + kCodename.size() <= text.size();
+    for (size_t k = 0; match && k < kCodename.size(); ++k) {
+      match = std::tolower(static_cast<unsigned char>(text[i + k])) == kCodename[k];
+    }
+    if (!match) {
+      out.push_back(text[i++]);
+      continue;
+    }
+    const size_t after = i + kCodename.size();
+    const bool suffixed = after < text.size() && text[after] == '-' &&
+                          after + 1 < text.size() &&
+                          std::isalnum(static_cast<unsigned char>(text[after + 1]));
+    if (suffixed) {
+      // Drop "excalibur-" and keep the suite suffix (backports, security, ...).
+      i = after + 1;
+    } else {
+      out += "release";
+      i = after;
+    }
+  }
+  return out;
+}
+
 bool host_is_or_subdomain(const std::string& host, const std::string& parent) {
   if (host.empty() || parent.empty()) {
     return false;
