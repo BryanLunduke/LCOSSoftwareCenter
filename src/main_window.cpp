@@ -1025,6 +1025,13 @@ void MainWindow::begin_transaction(const std::string& app_id, bool install,
   auto* dialog = new Gtk::Dialog(install ? "Install Software" : "Remove Software", *this, true);
   dialog->set_default_size(520, -1);
   dialog->set_resizable(true);
+  // A resizable GtkWindow takes its initial height from the height the
+  // content needs at its *minimum* width. The wrapping labels in this dialog
+  // are taller at that narrow width, so the dialog opened taller than its
+  // content at the 520 px default width, leaving empty space above the
+  // buttons. Making the default width the minimum width makes the initial
+  // height match the content as it is actually shown.
+  dialog->set_size_request(520, -1);
   auto* area = dialog->get_content_area();
   area->set_spacing(0);
   auto* body = Gtk::manage(new Gtk::Box(Gtk::ORIENTATION_VERTICAL, 10));
@@ -1129,8 +1136,12 @@ void MainWindow::begin_transaction(const std::string& app_id, bool install,
   go->get_style_context()->add_class("sc-go");
   cancel->set_size_request(90, -1);
   dialog->set_default_response(Gtk::RESPONSE_OK);
+  // show_all() would also show the progress view, and hiding it again
+  // afterwards leaves the dialog at the height it had with both views, which
+  // shows up as a large empty area above the buttons. Keep the progress view
+  // out of show_all(); show_progress() shows it when the transaction starts.
+  progress->set_no_show_all(true);
   dialog->show_all();
-  progress->hide();
 
   busy_ = std::make_shared<Operation>();
   auto tx = busy_;
@@ -1165,7 +1176,10 @@ void MainWindow::begin_transaction(const std::string& app_id, bool install,
   };
   auto show_progress = [=]() {
     confirm->hide();
-    progress->show();
+    // The progress view was kept out of the dialog's show_all(), so show it
+    // together with its children here.
+    progress->set_no_show_all(false);
+    progress->show_all();
     go->hide();
     title->set_markup("<span size='x-large' weight='bold'>" +
                       esc((install ? "Installing " : "Removing ") + name + "…") + "</span>");
