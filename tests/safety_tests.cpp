@@ -224,6 +224,38 @@ int main() {
         "fetch failure becomes a network message");
   check(repository_fetch_error("Reading package lists...\n").empty(), "clean update is not a network error");
 
+  // The base codename must not reach the user in error details or the log.
+  const std::string backports_fail =
+      "W: Failed to fetch http://deb.devuan.org/merged/dists/excalibur-backports/InRelease  "
+      "Connection failed [IP: 198.18.128.9 80]";
+  const std::string net2 = repository_fetch_error(
+      "Err:4 http://deb.devuan.org/merged excalibur-backports InRelease\n"
+      "  Connection failed [IP: 198.18.128.9 80]\n" + backports_fail + "\n"
+      "W: Some index files failed to download. They have been ignored, or old ones used instead.\n");
+  const std::string shown2 = hide_base_codename(net2);
+  check(shown2.find("No network") != std::string::npos, "backports fetch failure is a network message");
+  check(shown2.find("http://deb.devuan.org/merged/dists/backports/InRelease") != std::string::npos,
+        "network details keep the URL with the codename removed");
+  check(shown2.find("Connection failed [IP: 198.18.128.9 80]") != std::string::npos,
+        "network details keep the failure reason");
+  check(shown2.find("xcalibur") == std::string::npos && shown2.find("XCALIBUR") == std::string::npos,
+        "network details do not show the base codename");
+  check(hide_base_codename(net).find("dists/release/InRelease") != std::string::npos,
+        "bare codename in a dists URL becomes release");
+  check(hide_base_codename("Err:1 http://deb.devuan.org/merged excalibur InRelease") ==
+            "Err:1 http://deb.devuan.org/merged release InRelease",
+        "bare codename as a suite name becomes release");
+  check(hide_base_codename("excalibur-security excalibur-updates") == "security updates",
+        "security and updates suites lose the codename prefix");
+  check(hide_base_codename("EXCALIBUR-BACKPORTS Excalibur") == "BACKPORTS release",
+        "codename matching ignores case");
+  check(hide_base_codename("Get:1 https://lcos.lunduke.com/apt lcos-beta InRelease [12.3 kB]") ==
+            "Get:1 https://lcos.lunduke.com/apt lcos-beta InRelease [12.3 kB]",
+        "lines without the codename are unchanged");
+  check(hide_base_codename("excalibur-").find("xcalibur") == std::string::npos &&
+            hide_base_codename("") == "",
+        "trailing dash and empty text are handled");
+
   check(valve_fingerprint_trusted("BA1816EF8E75005FCF5E27A1F24AEA9FB05498B7"), "2012 valve key");
   check(valve_fingerprint_trusted("DB23C56BF0F377FD02970A2A84706F31879D59CB"), "2025 valve key");
   check(!valve_fingerprint_trusted("AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA"), "unknown key refused");

@@ -76,7 +76,7 @@ void emit_log(const std::string& line) {
   std::string clean;
   clean.reserve(line.size() + 4);
   clean += "LOG ";
-  for (char c : line) {
+  for (char c : lcos::sc::hide_base_codename(line)) {
     clean.push_back(c == '\n' || c == '\r' ? ' ' : c);
   }
   emit_raw(clean);
@@ -84,11 +84,12 @@ void emit_log(const std::string& line) {
 
 void emit_error(const std::string& message) {
   std::string clean = "ERROR ";
-  for (char c : message) {
+  const std::string shown = lcos::sc::hide_base_codename(message);
+  for (char c : shown) {
     clean.push_back(c == '\n' || c == '\r' ? ' ' : c);
   }
   emit_raw(clean);
-  std::fprintf(stderr, "%s\n", message.c_str());
+  std::fprintf(stderr, "%s\n", shown.c_str());
 }
 
 void emit_step(int n, int total, const std::string& summary) {
