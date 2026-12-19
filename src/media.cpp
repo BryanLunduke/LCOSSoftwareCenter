@@ -46,6 +46,14 @@ std::string bundled_icon_path(const std::string& app_id) {
   return is_file(path) ? path : std::string();
 }
 
+std::string bundled_ui_icon_path(const std::string& name) {
+  if (name.empty()) {
+    return {};
+  }
+  const std::string path = media_root() + "/ui/" + name + ".png";
+  return is_file(path) ? path : std::string();
+}
+
 std::vector<std::string> list_screenshots(const std::string& app_id) {
   std::vector<std::string> out;
   if (app_id.empty()) {

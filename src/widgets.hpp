@@ -22,6 +22,8 @@ namespace sc {
 // Bundled real icon, then the GTK theme, then a generic package icon or
 // a drawn monogram.
 Gtk::Widget* make_app_icon(const App& app, int px);
+// Bundled UI chrome icon, then the GTK theme, then a fallback name.
+Gtk::Image* make_ui_icon(const std::string& name, int px);
 
 class Monogram : public Gtk::DrawingArea {
  public:

@@ -7,10 +7,18 @@ namespace sc {
 
 AptWorker::AptWorker() : thread_([this] { loop(); }) {}
 
-AptWorker::~AptWorker() {
+AptWorker::~AptWorker() { shutdown(); }
+
+void AptWorker::shutdown() {
+  if (alive_) {
+    alive_->store(false);
+  }
   {
     std::lock_guard<std::mutex> lock(mu_);
     stop_ = true;
+    notify_ = {};
+    user_jobs_.clear();
+    warm_jobs_.clear();
   }
   cv_.notify_all();
   if (thread_.joinable()) {
@@ -77,6 +85,7 @@ void AptWorker::loop() {
   while (true) {
     Job job;
     std::function<void()> notify;
+    std::shared_ptr<std::atomic<bool>> alive;
     {
       std::unique_lock<std::mutex> lock(mu_);
       cv_.wait(lock, [this] { return stop_ || !user_jobs_.empty() || !warm_jobs_.empty(); });
@@ -117,10 +126,14 @@ void AptWorker::loop() {
 
     {
       std::lock_guard<std::mutex> lock(mu_);
+      if (stop_) {
+        return;
+      }
       results_.push_back(std::move(result));
       notify = notify_;
+      alive = alive_;
     }
-    if (notify) {
+    if (notify && alive && alive->load()) {
       notify();
     }
   }

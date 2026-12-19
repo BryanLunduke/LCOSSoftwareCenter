@@ -39,6 +39,35 @@ int main() {
   check(city != nullptr && source_friendly(*city) == "From LCOS", "lunduke city is From LCOS");
   check(ladybird != nullptr && source_friendly(*ladybird) == "Official App Repo",
         "ladybird friendly source");
+  const App* chrome = catalog.find("google-chrome");
+  check(chrome != nullptr && source_short(*chrome) == "Google Chrome repository",
+        "chrome tile and details share the named repository");
+  check(chrome != nullptr && source_short(*chrome) != source_friendly(*chrome),
+        "named source and license chip stay distinct");
+  const char* vendor_ids[] = {"google-chrome", "grok-bot",     "cursor", "spotify", "vscode",
+                              "signal",        "1password",    "vivaldi", "microsoft-edge",
+                              "opera",         "sublime-text", "slack",  "claude-desktop",
+                              "dropbox",       "docker",       "plex",   "nordvpn"};
+  for (const char* id : vendor_ids) {
+    check(!bundled_icon_path(id).empty(), std::string(id) + " has a bundled icon");
+    const App* app = catalog.find(id);
+    check(app != nullptr && source_short(*app).find("repository") != std::string::npos,
+          std::string(id) + " source label names the repository");
+  }
+  check(!list_screenshots("google-chrome").empty(), "chrome has a bundled screenshot");
+  check(!list_screenshots("sublime-text").empty(), "sublime text has a bundled screenshot");
+  check(!list_screenshots("steam").empty(), "steam has a bundled screenshot");
+  check(list_screenshots("gimp").size() >= 2, "gimp gallery has multiple shots");
+  check(!bundled_icon_path("dillo").empty(), "dillo has a bundled icon");
+  check(!bundled_icon_path("gdebi").empty(), "gdebi has a bundled icon");
+  check(!bundled_icon_path("grok-bot").empty(), "grok bot has a bundled icon");
+  check(!list_screenshots("cursor").empty(), "cursor has a bundled screenshot");
+  check(!list_screenshots("nordvpn").empty(), "nordvpn has a bundled screenshot");
+  check(list_screenshots("steam").size() == 1, "steam stays a single English screenshot");
+  check(!bundled_ui_icon_path("go-home").empty(), "home ui icon is bundled");
+  check(!bundled_ui_icon_path("applications-internet").empty(), "internet ui icon is bundled");
+  check(!bundled_ui_icon_path("edit-find").empty(), "search ui icon is bundled");
+  check(!bundled_ui_icon_path("system-software-install").empty(), "header ui icon is bundled");
 
   check(choose_icon_source(true, true) == IconSource::Bundled, "bundled icon wins over theme");
   check(choose_icon_source(false, true) == IconSource::Theme, "theme is next");

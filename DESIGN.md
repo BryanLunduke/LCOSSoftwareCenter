@@ -18,7 +18,8 @@ accent, the red Remove button, the white text on the banner, and the monospace a
   per-app artwork and a gentle auto-crossfade, then "LCOS Picks" and a "Games" row.
 * **Tiles:** a 64 px icon, the name, a two-line summary, and one chip for the
   source, or a green "Installed" tick. Hovering a tile lifts it and shows
-  Install, Open or Queued. Clicking a tile opens the detail page.
+  Install, Open or Queued. Clicking a tile opens the detail page. The hover
+  Install button opens the confirmation dialog; Open launches the program.
 * **Detail page:** header card, one Install or Remove button, a notice bar,
   a gallery of bundled screenshots (click to enlarge), a Details card and the
   description. The page opens at once with catalog (or dpkg) numbers. Live

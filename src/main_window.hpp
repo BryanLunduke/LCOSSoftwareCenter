@@ -22,11 +22,13 @@
 #include <gtkmm/scrolledwindow.h>
 #include <gtkmm/searchentry.h>
 #include <gtkmm/spinner.h>
+#include <gtkmm/stack.h>
 #include <gtkmm/toolbar.h>
 #include <gtkmm/toolbutton.h>
 #include <gtkmm/widget.h>
 #include <gtkmm/bin.h>
 
+#include <atomic>
 #include <cstdint>
 #include <sigc++/connection.h>
 #include <map>
@@ -102,6 +104,7 @@ class MainWindow : public Gtk::ApplicationWindow {
   Gtk::Widget* build_action_button(const App& app, bool big);
   Gtk::Button* build_quick_button(const App& app);
   void refresh_quick_button(Gtk::Button* button, const App& app);
+  bool can_launch(const App& app) const;
   void launch_app(const App& app);
   Gtk::Widget* ensure_page(const std::string& key);
   void show_page(Gtk::Widget* frame);
@@ -145,7 +148,9 @@ class MainWindow : public Gtk::ApplicationWindow {
   Gtk::Label status_left_;
   int featured_index_ = 0;
   Gtk::Box* banner_slot_ = nullptr;
+  Gtk::Stack* banner_stack_ = nullptr;
   Gtk::Widget* banner_hover_ = nullptr;
+  int banner_face_ = 0;
   BannerCarousel featured_;
   sigc::connection search_debounce_;
   sigc::connection featured_timer_;
@@ -158,6 +163,7 @@ class MainWindow : public Gtk::ApplicationWindow {
   std::map<std::string, std::vector<Gtk::Widget*>> action_buttons_;
 
   Glib::Dispatcher apt_done_;
+  std::shared_ptr<std::atomic<bool>> ui_alive_{std::make_shared<std::atomic<bool>>(true)};
   AptWorker worker_;
   std::uint64_t detail_gen_ = 0;
   std::uint64_t confirm_gen_ = 0;

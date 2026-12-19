@@ -7,10 +7,12 @@
 
 #include "aptinfo.hpp"
 
+#include <atomic>
 #include <condition_variable>
 #include <cstdint>
 #include <deque>
 #include <functional>
+#include <memory>
 #include <mutex>
 #include <string>
 #include <thread>
@@ -39,6 +41,8 @@ class AptWorker {
   AptWorker& operator=(const AptWorker&) = delete;
 
   void set_notify(std::function<void()> notify);
+  // Stop the worker thread and drop the notify callback before the window dies.
+  void shutdown();
   // user jobs run before background warming.
   void request_facts(std::uint64_t gen, const std::string& app_id,
                      const std::vector<std::string>& packages, bool user = true);
@@ -65,6 +69,7 @@ class AptWorker {
   std::deque<Job> warm_jobs_;
   std::deque<AptJobResult> results_;
   bool stop_ = false;
+  std::shared_ptr<std::atomic<bool>> alive_{std::make_shared<std::atomic<bool>>(true)};
   std::thread thread_;
 };
 

@@ -289,6 +289,57 @@ std::string source_short(const App& app) {
       if (app.repo_id == "ladybird") {
         return "Ladybird repository";
       }
+      if (app.repo_id == "google-chrome") {
+        return "Google Chrome repository";
+      }
+      if (app.repo_id == "grok-bot") {
+        return "Grok Bot repository";
+      }
+      if (app.repo_id == "cursor") {
+        return "Cursor repository";
+      }
+      if (app.repo_id == "spotify") {
+        return "Spotify repository";
+      }
+      if (app.repo_id == "vscode") {
+        return "Visual Studio Code repository";
+      }
+      if (app.repo_id == "signal") {
+        return "Signal Desktop repository";
+      }
+      if (app.repo_id == "1password") {
+        return "1Password repository";
+      }
+      if (app.repo_id == "vivaldi") {
+        return "Vivaldi repository";
+      }
+      if (app.repo_id == "microsoft-edge") {
+        return "Microsoft Edge repository";
+      }
+      if (app.repo_id == "opera") {
+        return "Opera repository";
+      }
+      if (app.repo_id == "sublime-text") {
+        return "Sublime Text repository";
+      }
+      if (app.repo_id == "slack") {
+        return "Slack repository";
+      }
+      if (app.repo_id == "claude-desktop") {
+        return "Claude Desktop repository";
+      }
+      if (app.repo_id == "dropbox") {
+        return "Dropbox repository";
+      }
+      if (app.repo_id == "docker") {
+        return "Docker repository";
+      }
+      if (app.repo_id == "plex") {
+        return "Plex Media Server repository";
+      }
+      if (app.repo_id == "nordvpn") {
+        return "NordVPN repository";
+      }
       return "Vendor repository";
     case SourceType::VendorDeb:
       return app.id == "steam" ? "Valve .deb" : "Vendor .deb";
@@ -326,6 +377,17 @@ std::string source_long(const App& app, const Catalog& catalog) {
       return "Direct .deb from " + host_of(app.deb_url);
   }
   return {};
+}
+
+std::string format_repo_suite(const Repo& repo) {
+  std::string suite = repo.suites;
+  while (!suite.empty() && suite.back() == '/') {
+    suite.pop_back();
+  }
+  if (repo.components.empty() || repo.components == "/") {
+    return suite;
+  }
+  return suite + " / " + repo.components;
 }
 
 std::string format_size_kb(long kb) {

@@ -1,3 +1,29 @@
+lcos-software-center (1.1.0-10) unstable; urgency=medium
+
+  * Tile hover Install opens the confirmation dialog, and Open launches the
+    program, without also opening the detail page. Keyboard focus no longer
+    leaves those overlay buttons stuck visible.
+  * Bundle real icons for the 17 official vendor apt programs, plus English
+    screenshots where the program has a window. Refresh-media covers those
+    sources. Dillo, GDebi, Steam and GIMP artwork is replaced where the old
+    files were tiny, generic, German or split-window.
+  * Software Sources lists every vendor repository in a scrollable dialog.
+  * The screenshot lightbox has Prev/Next, arrow keys, Escape, a live N / M
+    caption, and a transient parent. Single-screenshot galleries hide the
+    arrows and thumbnail strip.
+  * The featured banner keeps one crossfading stack instead of rebuilding a
+    single child on every slide. Banner art uses a lighter blur.
+  * Visual Studio Code is labeled proprietary. Spotify and every other
+    catalog entry have an installed size. Source labels agree on tiles,
+    chips and the Details card, with a named repository for each vendor.
+  * Installed rows open the detail page and show Open beside Remove.
+  * The apt worker stops and joins before the window is destroyed.
+  * Header, sidebar and toolbar icons fall back to bundled art on minimal
+    GTK icon themes. Details values wrap instead of middle-ellipsizing.
+    Flat apt suites no longer print a trailing slash.
+
+ -- Lunduke Journal <bryan@lunduke.com>  Sat, 19 Dec 2026 16:00:00 +0000
+
 lcos-software-center (1.1.0-9) unstable; urgency=medium
 
   * Bundle real catalog icons, screenshots and featured banner artwork.

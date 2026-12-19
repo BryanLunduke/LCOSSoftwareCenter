@@ -75,6 +75,7 @@ class Catalog {
   const App* find(const std::string& id) const;
   const Category* category(const std::string& id) const;
   const Repo* repo(const std::string& id) const;
+  const std::vector<Repo>& repos() const { return repos_; }
   std::vector<const App*> in_category(const std::string& id) const;
   std::vector<const App*> search(const std::string& text) const;
 
@@ -95,6 +96,7 @@ bool is_protected(const App& app);
 std::string source_short(const App& app);       // "Devuan", "Valve .deb", ...
 std::string source_friendly(const App& app);   // "From LCOS", "Official App Repo", ...
 std::string source_long(const App& app, const Catalog& catalog);
+std::string format_repo_suite(const Repo& repo);
 std::string format_size_kb(long kb);
 std::string host_of(const std::string& url);
 std::string join(const std::vector<std::string>& parts, const std::string& sep);

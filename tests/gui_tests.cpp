@@ -14,6 +14,7 @@
 #include <gtkmm/application.h>
 #include <gtkmm/cssprovider.h>
 #include <gtkmm/label.h>
+#include <gtkmm/listbox.h>
 
 #include <csignal>
 #include <cstdio>
@@ -240,6 +241,194 @@ int main(int argc, char** argv) {
       });
       check(visible_tiles >= 1 && visible_tiles < 8, "search hides tiles that do not match");
       check(hidden_tiles > 0, "non-matching search tiles stay hidden after show_all");
+
+      Gtk::ListBox* sidebar = nullptr;
+      walk(GTK_WIDGET(window->gobj()), [&](GtkWidget* widget) {
+        if (GTK_IS_LIST_BOX(widget) &&
+            gtk_style_context_has_class(gtk_widget_get_style_context(widget), "sc-sidebar")) {
+          sidebar = Glib::wrap(GTK_LIST_BOX(widget));
+        }
+      });
+      check(sidebar != nullptr, "sidebar list exists");
+      if (sidebar != nullptr) {
+        check(sidebar->get_selected_row() == nullptr, "search unselects Home in the sidebar");
+      }
+    }
+
+    window->navigate("cat:internet");
+    while (g_main_context_pending(nullptr)) {
+      g_main_context_iteration(nullptr, FALSE);
+    }
+    GtkWidget* quick = nullptr;
+    walk(GTK_WIDGET(window->gobj()), [&](GtkWidget* widget) {
+      if (quick == nullptr && GTK_IS_BUTTON(widget) &&
+          gtk_style_context_has_class(gtk_widget_get_style_context(widget), "sc-tile-action")) {
+        quick = widget;
+      }
+    });
+    check(quick != nullptr, "tiles have a hover Install button");
+    if (quick != nullptr) {
+      gtk_widget_show(quick);
+      gtk_button_clicked(GTK_BUTTON(quick));
+      while (g_main_context_pending(nullptr)) {
+        g_main_context_iteration(nullptr, FALSE);
+      }
+      check(window->history().current().rfind("app:", 0) != 0,
+            "hover Install does not open the detail page");
+      bool saw_confirm = false;
+      GList* tops = gtk_window_list_toplevels();
+      for (GList* item = tops; item != nullptr; item = item->next) {
+        const char* title = gtk_window_get_title(GTK_WINDOW(item->data));
+        if (title != nullptr && std::strstr(title, "Install Software") != nullptr) {
+          saw_confirm = true;
+          gtk_widget_hide(GTK_WIDGET(item->data));
+        }
+      }
+      g_list_free(tops);
+      check(saw_confirm, "hover Install opens the install confirmation");
+    }
+
+    window->navigate("app:steam");
+    while (g_main_context_pending(nullptr)) {
+      g_main_context_iteration(nullptr, FALSE);
+    }
+    int steam_arrows = 0;
+    walk(GTK_WIDGET(window->gobj()), [&](GtkWidget* widget) {
+      if (!GTK_IS_BUTTON(widget) || !gtk_widget_get_visible(widget)) {
+        return;
+      }
+      const char* tip = gtk_widget_get_tooltip_text(widget);
+      if (tip != nullptr && (std::strstr(tip, "Previous screenshot") != nullptr ||
+                             std::strstr(tip, "Next screenshot") != nullptr)) {
+        ++steam_arrows;
+      }
+    });
+    check(steam_arrows == 0, "single-screenshot steam gallery hides prev/next");
+
+    window->navigate("app:gimp");
+    while (g_main_context_pending(nullptr)) {
+      g_main_context_iteration(nullptr, FALSE);
+    }
+    int gimp_arrows = 0;
+    walk(GTK_WIDGET(window->gobj()), [&](GtkWidget* widget) {
+      if (!GTK_IS_BUTTON(widget) || !gtk_widget_get_visible(widget)) {
+        return;
+      }
+      const char* tip = gtk_widget_get_tooltip_text(widget);
+      if (tip != nullptr && (std::strstr(tip, "Previous screenshot") != nullptr ||
+                             std::strstr(tip, "Next screenshot") != nullptr)) {
+        ++gimp_arrows;
+      }
+    });
+    check(gimp_arrows >= 2, "multi-screenshot gimp gallery shows prev/next");
+
+    window->navigate("app:sublime-text");
+    while (g_main_context_pending(nullptr)) {
+      g_main_context_iteration(nullptr, FALSE);
+    }
+    bool saw_flat_suite = false;
+    bool saw_trailing = false;
+    walk(GTK_WIDGET(window->gobj()), [&](GtkWidget* widget) {
+      if (!GTK_IS_LABEL(widget)) {
+        return;
+      }
+      const char* text = gtk_label_get_text(GTK_LABEL(widget));
+      if (text == nullptr) {
+        return;
+      }
+      if (std::strcmp(text, "apt/stable") == 0) {
+        saw_flat_suite = true;
+      }
+      if (std::strstr(text, "apt/stable /") != nullptr) {
+        saw_trailing = true;
+      }
+    });
+    check(saw_flat_suite, "sublime text suite is apt/stable");
+    check(!saw_trailing, "sublime text suite has no trailing slash");
+
+    window->navigate("installed");
+    while (g_main_context_pending(nullptr)) {
+      g_main_context_iteration(nullptr, FALSE);
+    }
+    bool saw_remove = false;
+    walk(GTK_WIDGET(window->gobj()), [&](GtkWidget* widget) {
+      if (!GTK_IS_BUTTON(widget)) {
+        return;
+      }
+      const char* label = gtk_button_get_label(GTK_BUTTON(widget));
+      if (label != nullptr && std::strstr(label, "Remove") != nullptr) {
+        saw_remove = true;
+      }
+    });
+    check(saw_remove, "installed view has Remove buttons");
+    bool saw_open = false;
+    walk(GTK_WIDGET(window->gobj()), [&](GtkWidget* widget) {
+      if (!GTK_IS_BUTTON(widget)) {
+        return;
+      }
+      const char* label = gtk_button_get_label(GTK_BUTTON(widget));
+      if (label != nullptr && std::strcmp(label, "Open") == 0) {
+        saw_open = true;
+      }
+    });
+    check(saw_open, "installed view has Open buttons for launchable apps");
+
+    window->navigate("app:gimp");
+    while (g_main_context_pending(nullptr)) {
+      g_main_context_iteration(nullptr, FALSE);
+    }
+    GtkWidget* hero = nullptr;
+    walk(GTK_WIDGET(window->gobj()), [&](GtkWidget* widget) {
+      if (hero == nullptr && GTK_IS_EVENT_BOX(widget)) {
+        const char* tip = gtk_widget_get_tooltip_text(widget);
+        if (tip != nullptr && std::strstr(tip, "Click to enlarge") != nullptr) {
+          hero = widget;
+        }
+      }
+    });
+    check(hero != nullptr, "gimp gallery hero can open the lightbox");
+    if (hero != nullptr) {
+      GtkAllocation alloc;
+      gtk_widget_get_allocation(hero, &alloc);
+      GdkEventButton ev{};
+      ev.type = GDK_BUTTON_PRESS;
+      ev.button = 1;
+      ev.x = alloc.width / 2;
+      ev.y = alloc.height / 2;
+      gboolean handled = FALSE;
+      g_signal_emit_by_name(hero, "button-press-event", &ev, &handled);
+      while (g_main_context_pending(nullptr)) {
+        g_main_context_iteration(nullptr, FALSE);
+      }
+      bool saw_lightbox = false;
+      bool saw_caption = false;
+      bool saw_prev = false;
+      GList* tops = gtk_window_list_toplevels();
+      for (GList* item = tops; item != nullptr; item = item->next) {
+        const char* title = gtk_window_get_title(GTK_WINDOW(item->data));
+        if (title != nullptr && std::strstr(title, "screenshot") != nullptr) {
+          saw_lightbox = true;
+          walk(GTK_WIDGET(item->data), [&](GtkWidget* widget) {
+            if (GTK_IS_LABEL(widget)) {
+              const char* text = gtk_label_get_text(GTK_LABEL(widget));
+              if (text != nullptr && std::strstr(text, " / ") != nullptr) {
+                saw_caption = true;
+              }
+            }
+            if (GTK_IS_BUTTON(widget) && gtk_widget_get_visible(widget)) {
+              const char* tip = gtk_widget_get_tooltip_text(widget);
+              if (tip != nullptr && std::strstr(tip, "Previous screenshot") != nullptr) {
+                saw_prev = true;
+              }
+            }
+          });
+          gtk_widget_hide(GTK_WIDGET(item->data));
+        }
+      }
+      g_list_free(tops);
+      check(saw_lightbox, "lightbox opens from the gallery");
+      check(saw_caption, "lightbox caption shows N / M");
+      check(saw_prev, "lightbox shows Previous for a multi-screenshot app");
     }
 
     window->hide();

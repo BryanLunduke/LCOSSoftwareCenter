@@ -60,6 +60,59 @@ VENDOR_ICONS = {
     "steam": [
         "https://dl.flathub.org/repo/appstream/x86_64/icons/128x128/com.valvesoftware.Steam.png",
     ],
+    "google-chrome": [
+        "https://dl.flathub.org/repo/appstream/x86_64/icons/128x128/com.google.Chrome.png",
+    ],
+    "grok-bot": [
+        str(ROOT / "data/media/icons/grok-bot.png"),
+    ],
+    "spotify": [
+        "https://dl.flathub.org/repo/appstream/x86_64/icons/128x128/com.spotify.Client.png",
+    ],
+    "vscode": [
+        "https://dl.flathub.org/repo/appstream/x86_64/icons/128x128/com.visualstudio.code.png",
+    ],
+    "signal": [
+        "https://dl.flathub.org/repo/appstream/x86_64/icons/128x128/org.signal.Signal.png",
+    ],
+    "1password": [
+        "https://dl.flathub.org/repo/appstream/x86_64/icons/128x128/com.onepassword.OnePassword.png",
+    ],
+    "vivaldi": [
+        "https://dl.flathub.org/repo/appstream/x86_64/icons/128x128/com.vivaldi.Vivaldi.png",
+    ],
+    "microsoft-edge": [
+        "https://dl.flathub.org/repo/appstream/x86_64/icons/128x128/com.microsoft.Edge.png",
+    ],
+    "opera": [
+        "https://dl.flathub.org/repo/appstream/x86_64/icons/128x128/com.opera.Opera.png",
+    ],
+    "sublime-text": [
+        "https://dl.flathub.org/repo/appstream/x86_64/icons/128x128/com.sublimehq.SublimeText.png",
+    ],
+    "slack": [
+        "https://dl.flathub.org/repo/appstream/x86_64/icons/128x128/com.slack.Slack.png",
+    ],
+    "dropbox": [
+        "https://dl.flathub.org/media/com/dropbox/Client.desktop/9d11a94e52dc8a0fc1ea8aa8655f0c77/icons/128x128/com.dropbox.Client.desktop.png",
+    ],
+    "plex": [
+        "https://dl.flathub.org/repo/appstream/x86_64/icons/128x128/tv.plex.PlexDesktop.png",
+    ],
+    "cursor": [
+        "https://cursor.com/apple-touch-icon.png",
+    ],
+    "claude-desktop": [
+        "https://claude.ai/apple-touch-icon.png",
+    ],
+    "nordvpn": [
+        "https://raw.githubusercontent.com/NordSecurity/nordvpn-linux/main/assets/icon.svg",
+    ],
+    "docker": [
+        "https://www.docker.com/app/uploads/2022/03/Moby-logo.png",
+    ],
+    "dillo": [],
+    "gdebi": [],
     "libreoffice": [],
     "git": [
         "https://git-scm.com/images/logos/downloads/Git-Icon-1788C.png",
@@ -125,6 +178,9 @@ VENDOR_SHOTS = {
         "https://keepassxc.org/assets/img/screenshots/welcome_screen.png",
         "https://keepassxc.org/assets/img/screenshots/unlock_database.png",
     ],
+    "nordvpn": [
+        "https://fossforce.com/wp-content/uploads/2025/05/NordVPN-Linux-client-01.png",
+    ],
 }
 
 FLATHUB_IDS = {
@@ -140,6 +196,19 @@ FLATHUB_IDS = {
     "keepassxc": "org.keepassxc.KeePassXC",
     "geany": "org.geany.Geany",
     "audacity": "org.audacityteam.Audacity",
+    "google-chrome": "com.google.Chrome",
+    "spotify": "com.spotify.Client",
+    "vscode": "com.visualstudio.code",
+    "signal": "org.signal.Signal",
+    "1password": "com.onepassword.OnePassword",
+    "vivaldi": "com.vivaldi.Vivaldi",
+    "microsoft-edge": "com.microsoft.Edge",
+    "opera": "com.opera.Opera",
+    "sublime-text": "com.sublimehq.SublimeText",
+    "slack": "com.slack.Slack",
+    "dropbox": "com.dropbox.Client",
+    "plex": "tv.plex.PlexDesktop",
+    "steam": "com.valvesoftware.Steam",
 }
 
 PACKAGE_ALIASES = {
@@ -286,19 +355,19 @@ def save_banner(src: Image.Image | None, accent: tuple[int, int, int], dest: Pat
     if src is not None:
         bg = src.convert("RGB")
         bg = ImageEnhance.Color(bg).enhance(1.05)
-        # Cover-crop, then a strong blur so the banner stays readable.
+        # Cover-crop, then a light blur so the banner stays readable without going muddy.
         scale = max(w / bg.width, h / bg.height)
         bg = bg.resize((max(1, int(bg.width * scale)), max(1, int(bg.height * scale))), Image.Resampling.LANCZOS)
         left = (bg.width - w) // 2
         top = (bg.height - h) // 2
-        bg = bg.crop((left, top, left + w, top + h)).filter(ImageFilter.GaussianBlur(18))
+        bg = bg.crop((left, top, left + w, top + h)).filter(ImageFilter.GaussianBlur(3))
         overlay = Image.new("RGB", (w, h), accent)
-        bg = Image.blend(bg, overlay, 0.42)
+        bg = Image.blend(bg, overlay, 0.12)
         shade = Image.new("L", (w, h), 0)
         # Darken the left side where the title sits.
         px = shade.load()
         for x in range(w):
-            v = int(150 * (1 - x / w) + 40)
+            v = int(128 * (1 - x / w) + 18)
             for y in range(h):
                 px[x, y] = min(255, v)
         dark = Image.new("RGB", (w, h), (8, 10, 16))
@@ -557,7 +626,9 @@ def flathub_shots(app_id: str) -> list[str]:
         if block_start != -1:
             block = text[block_start : block_start + 20000]
             for match in re.finditer(r"<image[^>]*>(https://[^<]+)</image>", block):
-                urls.append(match.group(1))
+                src = match.group(1)
+                src = re.sub(r"image-(\d+)_[^/]+\.png$", r"image-\1_orig.png", src)
+                urls.append(src)
                 if len(urls) >= 4:
                     break
     return urls
@@ -595,6 +666,7 @@ def refresh_shots(apps: list[dict]) -> None:
             aspect = im.width / max(1, im.height)
             if aspect < 0.7 or aspect > 2.8:
                 continue
+            # Prefer orig Flathub shots when a thumbnail URL was returned.
             save_shot(im, out_dir / f"{saved + 1}.jpg")
             saved += 1
         return app["id"], saved

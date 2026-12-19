@@ -15,6 +15,7 @@ namespace sc {
 std::string media_root();
 
 std::string bundled_icon_path(const std::string& app_id);
+std::string bundled_ui_icon_path(const std::string& name);
 std::vector<std::string> list_screenshots(const std::string& app_id);
 std::string banner_path(const std::string& app_id);
 
