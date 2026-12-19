@@ -6,6 +6,14 @@ Files: *
 Copyright: 2026 The Lunduke Journal
 License: GPL-3.0-or-later
 
+Files: data/media/*
+Copyright: the respective application authors
+License: mixed
+ Bundled catalog icons and screenshots come from Debian DEP-11 AppStream
+ data, screenshots.debian.net, Flathub, and upstream project pages. Each
+ file keeps the license of the program it depicts. See
+ tools/refresh-media.py for the refresh sources.
+
 License: GPL-3.0-or-later
  This program is free software: you can redistribute it and/or modify
  it under the terms of the GNU General Public License as published by

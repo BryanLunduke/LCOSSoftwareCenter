@@ -2,12 +2,19 @@
 
 #include "widgets.hpp"
 
+#include "media.hpp"
+
+#include <gdkmm/general.h>
+#include <gdkmm/pixbuf.h>
 #include <glib.h>
+#include <gtkmm/dialog.h>
 #include <gtkmm/icontheme.h>
 #include <gtkmm/image.h>
+#include <gtkmm/label.h>
 #include <gtkmm/stylecontext.h>
 #include <pangomm/layout.h>
 
+#include <algorithm>
 #include <cmath>
 
 namespace lcos {
@@ -73,11 +80,34 @@ Gtk::Widget* themed_icon(const std::string& name, int px) {
 }  // namespace
 
 Gtk::Widget* make_app_icon(const App& app, int px) {
+  const std::string bundled = bundled_icon_path(app.id);
   auto theme = Gtk::IconTheme::get_default();
+  bool theme_ok = false;
+  std::string theme_name;
   for (const auto& name : app.icons) {
     if (icon_file_ok(theme, name, px)) {
-      return themed_icon(name, px);
+      theme_ok = true;
+      theme_name = name;
+      break;
     }
+  }
+  switch (choose_icon_source(!bundled.empty(), theme_ok)) {
+    case IconSource::Bundled: {
+      auto* image = Gtk::manage(new Gtk::Image());
+      try {
+        auto pix = Gdk::Pixbuf::create_from_file(bundled, px, px, true);
+        image->set(pix);
+      } catch (const Glib::Error&) {
+        image->set_from_icon_name("package-x-generic", Gtk::ICON_SIZE_DIALOG);
+        image->set_pixel_size(px);
+      }
+      image->set_size_request(px, px);
+      return image;
+    }
+    case IconSource::Theme:
+      return themed_icon(theme_name, px);
+    case IconSource::Fallback:
+      break;
   }
   if (icon_file_ok(theme, "package-x-generic", px)) {
     return themed_icon("package-x-generic", px);
@@ -156,17 +186,54 @@ bool Monogram::on_draw(const Cairo::RefPtr<Cairo::Context>& cr) {
 
 BannerArt::BannerArt() { set_size_request(-1, 196); }
 
+void BannerArt::set_artwork(const std::string& path, double r, double g, double b) {
+  r_ = r;
+  g_ = g;
+  b_ = b;
+  art_.reset();
+  if (!path.empty()) {
+    try {
+      art_ = Gdk::Pixbuf::create_from_file(path);
+    } catch (const Glib::Error&) {
+      art_.reset();
+    }
+  }
+  queue_draw();
+}
+
 bool BannerArt::on_draw(const Cairo::RefPtr<Cairo::Context>& cr) {
   const double w = get_allocated_width();
   const double h = get_allocated_height();
   auto ctx = get_style_context();
   const Gdk::RGBA sel = theme_color(ctx, "theme_selected_bg_color", "#86abd9");
   rounded(cr, 0.5, 0.5, w - 1, h - 1, 6);
-  auto grad = Cairo::LinearGradient::create(0, 0, w, h);
-  grad->add_color_stop_rgb(0, sel.get_red() * 0.55, sel.get_green() * 0.55, sel.get_blue() * 0.62);
-  grad->add_color_stop_rgb(1, sel.get_red() * 0.25, sel.get_green() * 0.27, sel.get_blue() * 0.36);
-  cr->set_source(grad);
-  cr->fill_preserve();
+  if (art_) {
+    cr->save();
+    cr->clip();
+    const double sx = w / std::max(1, art_->get_width());
+    const double sy = h / std::max(1, art_->get_height());
+    const double scale = std::max(sx, sy);
+    const double dw = art_->get_width() * scale;
+    const double dh = art_->get_height() * scale;
+    cr->translate((w - dw) / 2.0, (h - dh) / 2.0);
+    cr->scale(scale, scale);
+    Gdk::Cairo::set_source_pixbuf(cr, art_, 0, 0);
+    cr->paint();
+    cr->restore();
+    rounded(cr, 0.5, 0.5, w - 1, h - 1, 6);
+    auto shade = Cairo::LinearGradient::create(0, 0, w, 0);
+    shade->add_color_stop_rgba(0, r_ * 0.25, g_ * 0.25, b_ * 0.25, 0.55);
+    shade->add_color_stop_rgba(1, r_ * 0.15, g_ * 0.15, b_ * 0.15, 0.18);
+    cr->set_source(shade);
+    cr->fill_preserve();
+  } else {
+    auto grad = Cairo::LinearGradient::create(0, 0, w, h);
+    grad->add_color_stop_rgb(0, r_ * 0.85 + sel.get_red() * 0.15, g_ * 0.85 + sel.get_green() * 0.15,
+                             b_ * 0.85 + sel.get_blue() * 0.15);
+    grad->add_color_stop_rgb(1, r_ * 0.45, g_ * 0.45, b_ * 0.50);
+    cr->set_source(grad);
+    cr->fill_preserve();
+  }
   cr->save();
   cr->clip();
   // Fine diagonal pinstripes and a soft light on the right.
@@ -256,5 +323,101 @@ bool ScreenshotArt::on_draw(const Cairo::RefPtr<Cairo::Context>& cr) {
   return true;
 }
 
+Gtk::Image* ScreenshotGallery::make_image(const std::string& path, int width, int height) {
+  auto* image = Gtk::manage(new Gtk::Image());
+  try {
+    auto pix = Gdk::Pixbuf::create_from_file(path, width, height, true);
+    image->set(pix);
+  } catch (const Glib::Error&) {
+    image->set_from_icon_name("image-missing", Gtk::ICON_SIZE_DIALOG);
+  }
+  return image;
+}
+
+ScreenshotGallery::ScreenshotGallery(const std::string& app_name, const std::vector<std::string>& paths)
+    : Gtk::Box(Gtk::ORIENTATION_VERTICAL, 8), app_name_(app_name), paths_(paths) {
+  set_hexpand(true);
+  auto* hero_row = Gtk::manage(new Gtk::Box(Gtk::ORIENTATION_HORIZONTAL, 6));
+  prev_ = Gtk::manage(new Gtk::Button());
+  prev_->set_image_from_icon_name("go-previous", Gtk::ICON_SIZE_BUTTON);
+  prev_->set_tooltip_text("Previous screenshot");
+  next_ = Gtk::manage(new Gtk::Button());
+  next_->set_image_from_icon_name("go-next", Gtk::ICON_SIZE_BUTTON);
+  next_->set_tooltip_text("Next screenshot");
+  auto* click = Gtk::manage(new Gtk::EventBox());
+  click->set_tooltip_text("Click to enlarge");
+  hero_ = make_image(paths_.front(), 640, 360);
+  click->add(*hero_);
+  click->signal_button_press_event().connect([this](GdkEventButton* event) {
+    if (event != nullptr && event->button == 1) {
+      open_lightbox();
+      return true;
+    }
+    return false;
+  });
+  hero_row->pack_start(*prev_, false, false);
+  hero_row->pack_start(*click, true, true);
+  hero_row->pack_start(*next_, false, false);
+  pack_start(*hero_row, false, false);
+
+  thumbs_ = Gtk::manage(new Gtk::Box(Gtk::ORIENTATION_HORIZONTAL, 6));
+  thumbs_->set_halign(Gtk::ALIGN_CENTER);
+  for (int i = 0; i < static_cast<int>(paths_.size()); ++i) {
+    auto* thumb_btn = Gtk::manage(new Gtk::Button());
+    thumb_btn->set_relief(Gtk::RELIEF_NONE);
+    thumb_btn->get_style_context()->add_class("sc-shot-thumb");
+    thumb_btn->add(*make_image(paths_[static_cast<size_t>(i)], 96, 60));
+    thumb_btn->signal_clicked().connect([this, i] { show_index(i); });
+    thumbs_->pack_start(*thumb_btn, false, false);
+  }
+  pack_start(*thumbs_, false, false);
+
+  prev_->signal_clicked().connect([this] { show_index(index_ - 1); });
+  next_->signal_clicked().connect([this] { show_index(index_ + 1); });
+  show_index(0);
+}
+
+void ScreenshotGallery::show_index(int index) {
+  if (paths_.empty()) {
+    return;
+  }
+  const int n = static_cast<int>(paths_.size());
+  index_ = (index % n + n) % n;
+  try {
+    auto pix = Gdk::Pixbuf::create_from_file(paths_[static_cast<size_t>(index_)], 640, 360, true);
+    hero_->set(pix);
+  } catch (const Glib::Error&) {
+  }
+  const bool many = n > 1;
+  prev_->set_visible(many);
+  next_->set_visible(many);
+  thumbs_->set_visible(many);
+}
+
+void ScreenshotGallery::open_lightbox() {
+  if (paths_.empty()) {
+    return;
+  }
+  auto* dialog = new Gtk::Dialog(app_name_ + " screenshot", true);
+  dialog->set_default_size(920, 620);
+  dialog->get_style_context()->add_class("sc-lightbox");
+  auto* area = dialog->get_content_area();
+  auto* box = Gtk::manage(new Gtk::Box(Gtk::ORIENTATION_VERTICAL, 8));
+  box->set_margin_top(10);
+  box->set_margin_bottom(10);
+  box->set_margin_start(10);
+  box->set_margin_end(10);
+  auto* image = make_image(paths_[static_cast<size_t>(index_)], 880, 520);
+  box->pack_start(*image, true, true);
+  auto* caption = Gtk::manage(new Gtk::Label(app_name_ + "  ·  " + std::to_string(index_ + 1) + " / " +
+                                             std::to_string(paths_.size())));
+  box->pack_start(*caption, false, false);
+  area->pack_start(*box, true, true);
+  dialog->add_button("_Close", Gtk::RESPONSE_CLOSE);
+  dialog->signal_response().connect([dialog](int) { dialog->hide(); delete dialog; });
+  dialog->show_all();
+}
+
 }  // namespace sc
 }  // namespace lcos
+

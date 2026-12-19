@@ -14,16 +14,17 @@ accent, the red Remove button, the white text on the banner, and the monospace a
 
 * **Sidebar:** Home, Installed, then 9 categories with counts. Terminal is
   command-line programs only. Terminal emulators live under System Tools.
-* **Home:** a featured banner (Steam, Ladybird, LibreOffice, Lunduke City), then
-  "LCOS Picks" and a "Games" row.
+* **Home:** a featured banner (Steam, Ladybird, LibreOffice, Lunduke City) with
+  per-app artwork and a gentle auto-crossfade, then "LCOS Picks" and a "Games" row.
 * **Tiles:** a 64 px icon, the name, a two-line summary, and one chip for the
-  source, or a green "Installed" tick. Clicking a tile opens the detail page.
+  source, or a green "Installed" tick. Hovering a tile lifts it and shows
+  Install, Open or Queued. Clicking a tile opens the detail page.
 * **Detail page:** header card, one Install or Remove button, a notice bar,
-  a drawn screenshot, a Details card and the description. The page opens at
-  once with catalog (or dpkg) numbers. Live version and size come from
-  `apt-cache show` and `apt-get -s install` on a worker thread; a small
-  spinner sits on the size line until those finish. Stale results are
-  ignored if the user has already left the page.
+  a gallery of bundled screenshots (click to enlarge), a Details card and the
+  description. The page opens at once with catalog (or dpkg) numbers. Live
+  version and size come from `apt-cache show` and `apt-get -s install` on a
+  worker thread; a small spinner sits on the size line until those finish.
+  Stale results are ignored if the user has already left the page.
 * **Installed:** programs dpkg says are installed. Protected components that are
   actually installed are listed under "Part of LCOS" with a lock and no button.
 * **Pages:** Home, category, search, Installed and each detail page are kept
@@ -44,8 +45,11 @@ accent, the red Remove button, the white text on the banner, and the monospace a
   updated within the last hour. Adding a new vendor repository, and File →
   Refresh, always run `apt-get update`.
 
-The icons come from the installed icon theme (LCOS uses `elementary-xfce`).
-Apps the theme does not know get a drawn monogram. No logos are bundled.
+Icons load from the bundled catalog art in `data/media/icons/`, then the
+installed icon theme (LCOS uses `elementary-xfce`), then a generic package
+icon or a drawn monogram. Screenshots and featured banners live under
+`data/media/` and are never fetched at runtime. Refresh them with
+`tools/refresh-media.py`.
 
 ## 2. Catalog (`data/catalog.ini`)
 
@@ -150,8 +154,8 @@ sudo ./_build/lcos-software-center-priv install galculator
 packaging/build-deb.sh
 ```
 
-`meson test` runs the catalog, safety and responsiveness tests with no display.
-The GUI test skips (exit 77) when `DISPLAY` and `WAYLAND_DISPLAY` are unset.
+`meson test` runs the catalog, safety, responsiveness and visual tests with no
+display. The GUI test skips (exit 77) when `DISPLAY` and `WAYLAND_DISPLAY` are unset.
 
 Screenshot flags: `--show=home|installed|cat:<id>|app:<id>`, `--confirm=<id>`,
 `--progress=<id>:0.62` (draws the dialog and does not call pkexec), `--maximize`.
@@ -170,9 +174,9 @@ Screenshot flags: `--show=home|installed|cat:<id>|app:<id>`, `--confirm=<id>`,
 
 * Whether the Software Center should show an Updates view, or leave that to
   lcos-updates / "Check for updates…". It does not show one now.
-* Icons and screenshots from Debian DEP-11 AppStream data, or artwork shipped
-  by LCOS. The window still draws a placeholder screenshot and a monogram when
-  the icon theme has nothing.
+* Whether a later catalog pass should add screenshots for the remaining LCOS
+  programs that do not yet have a public capture. Those pages keep a quiet
+  fallback.
 * Proprietary software besides Steam. Steam keeps its Proprietary chip.
 * Ladybird's noble build on a Devuan system. The dependencies were checked
   against trixie; running it is the remaining question.

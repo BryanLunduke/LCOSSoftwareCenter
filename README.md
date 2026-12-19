@@ -7,6 +7,8 @@ Computer Operating System. Sibling of LCOS Command Center.
   binary `lcos-software-center`, helper `lcos-software-center-priv`.
 * Catalog: `data/catalog.ini`. The helper accepts a catalog id only and reads
   that file itself. It never takes a package name or a URL from the window.
+* Bundled icons, screenshots and featured banners: `data/media/`. Refresh with
+  `tools/refresh-media.py`.
 * Install and remove go through `pkexec` and apt. Removals use `apt-get remove`
   (never purge) and are refused when they would remove an essential, required
   or important package, or `lcos-base` or `lcos-desktop`.

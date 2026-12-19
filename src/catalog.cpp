@@ -296,6 +296,22 @@ std::string source_short(const App& app) {
   return {};
 }
 
+std::string source_friendly(const App& app) {
+  if (app.license.find("Proprietary") == 0 || app.source == SourceType::VendorDeb) {
+    return "Proprietary";
+  }
+  switch (app.source) {
+    case SourceType::Lcos:
+      return "From LCOS";
+    case SourceType::Devuan:
+    case SourceType::VendorRepo:
+      return "Official App Repo";
+    case SourceType::VendorDeb:
+      return "Proprietary";
+  }
+  return {};
+}
+
 std::string source_long(const App& app, const Catalog& catalog) {
   switch (app.source) {
     case SourceType::Devuan:

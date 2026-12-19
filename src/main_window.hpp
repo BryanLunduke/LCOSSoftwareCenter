@@ -4,6 +4,7 @@
 
 #include "apt_worker.hpp"
 #include "aptrate.hpp"
+#include "banner.hpp"
 #include "catalog.hpp"
 #include "installed.hpp"
 #include "navhistory.hpp"
@@ -12,6 +13,7 @@
 #include <glibmm/dispatcher.h>
 #include <gtkmm/applicationwindow.h>
 #include <gtkmm/box.h>
+#include <gtkmm/button.h>
 #include <gtkmm/checkbutton.h>
 #include <gtkmm/flowbox.h>
 #include <gtkmm/label.h>
@@ -26,6 +28,7 @@
 #include <gtkmm/bin.h>
 
 #include <cstdint>
+#include <sigc++/connection.h>
 #include <map>
 #include <memory>
 #include <string>
@@ -65,6 +68,7 @@ class MainWindow : public Gtk::ApplicationWindow {
   struct TileBits {
     std::string app_id;
     Gtk::Box* foot = nullptr;
+    Gtk::Button* quick = nullptr;
   };
   struct DetailBits {
     std::string app_id;
@@ -96,12 +100,18 @@ class MainWindow : public Gtk::ApplicationWindow {
   Gtk::Widget* build_page_header(const std::string& icon, const std::string& title,
                                  const std::string& subtitle);
   Gtk::Widget* build_action_button(const App& app, bool big);
+  Gtk::Button* build_quick_button(const App& app);
+  void refresh_quick_button(Gtk::Button* button, const App& app);
+  void launch_app(const App& app);
   Gtk::Widget* ensure_page(const std::string& key);
   void show_page(Gtk::Widget* frame);
   void drop_page(const std::string& key);
   void apply_search_filter(const std::string& text);
   bool move_grid_focus(int dx, int dy);
-  void show_featured(int index);
+  void show_featured(int index, bool manual = false);
+  void start_featured_timer();
+  void stop_featured_timer();
+  bool on_featured_tick();
   void sync_sidebar(const std::string& key);
   void update_status();
   void go_back();
@@ -135,7 +145,11 @@ class MainWindow : public Gtk::ApplicationWindow {
   Gtk::Label status_left_;
   int featured_index_ = 0;
   Gtk::Box* banner_slot_ = nullptr;
+  Gtk::Widget* banner_hover_ = nullptr;
+  BannerCarousel featured_;
   sigc::connection search_debounce_;
+  sigc::connection featured_timer_;
+  bool featured_crossfade_ = false;
 
   std::map<std::string, Gtk::Widget*> pages_;
   std::map<std::string, std::vector<TileBits>> page_tiles_;

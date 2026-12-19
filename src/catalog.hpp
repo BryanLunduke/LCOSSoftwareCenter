@@ -93,6 +93,7 @@ const std::set<std::string>& protected_packages();
 bool is_protected(const App& app);
 
 std::string source_short(const App& app);       // "Devuan", "Valve .deb", ...
+std::string source_friendly(const App& app);   // "From LCOS", "Official App Repo", ...
 std::string source_long(const App& app, const Catalog& catalog);
 std::string format_size_kb(long kb);
 std::string host_of(const std::string& url);
