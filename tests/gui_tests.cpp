@@ -71,7 +71,7 @@ int main(int argc, char** argv) {
   }
   // Don't hang a package build if the window never comes up.
   std::signal(SIGALRM, [](int) { ::_exit(1); });
-  ::alarm(25);
+  ::alarm(45);
 
   auto app = Gtk::Application::create("org.lunduke.LcosSoftwareCenter.GuiTest",
                                       Gio::APPLICATION_NON_UNIQUE);
@@ -164,6 +164,8 @@ int main(int argc, char** argv) {
       walk(root, [&](GtkWidget*) { ++n; });
       return n;
     };
+    window->navigate("cat:office");
+    window->navigate("app:libreoffice");
     window->navigate("home");
     while (g_main_context_pending(nullptr)) {
       g_main_context_iteration(nullptr, FALSE);
@@ -181,8 +183,64 @@ int main(int argc, char** argv) {
     const int widgets_after = widget_count(GTK_WIDGET(window->gobj()));
     std::fprintf(stderr, "navigation rss %ld -> %ld kB, widgets %d -> %d\n", rss_before, rss_after,
                  widgets_before, widgets_after);
-    check(widgets_after <= widgets_before + 5, "page widgets are freed");
+    check(widgets_after <= widgets_before + 5, "revisiting cached pages does not grow widgets");
     check(rss_after < rss_before + 8192, "memory stays flat over 30 navigations");
+
+    bool tile_focus = false;
+    walk(GTK_WIDGET(window->gobj()), [&](GtkWidget* widget) {
+      if (GTK_IS_BUTTON(widget) && gtk_widget_get_can_focus(widget) &&
+          gtk_style_context_has_class(gtk_widget_get_style_context(widget), "sc-tile")) {
+        tile_focus = true;
+      }
+    });
+    check(tile_focus, "app tiles are keyboard-focusable");
+
+    GtkWidget* search_entry = nullptr;
+    walk(GTK_WIDGET(window->gobj()), [&](GtkWidget* widget) {
+      if (GTK_IS_SEARCH_ENTRY(widget) ||
+          (GTK_IS_ENTRY(widget) && gtk_entry_get_placeholder_text(GTK_ENTRY(widget)) != nullptr &&
+           std::strstr(gtk_entry_get_placeholder_text(GTK_ENTRY(widget)), "Search") != nullptr)) {
+        search_entry = widget;
+      }
+    });
+    check(search_entry != nullptr, "toolbar has a search entry");
+    if (search_entry != nullptr) {
+      window->navigate("home");
+      const size_t back_before = window->history().back_stack().size();
+      auto pump_ms = [](int ms) {
+        const gint64 end = g_get_monotonic_time() + static_cast<gint64>(ms) * 1000;
+        while (g_get_monotonic_time() < end) {
+          while (g_main_context_pending(nullptr)) {
+            g_main_context_iteration(nullptr, FALSE);
+          }
+          g_usleep(10000);
+        }
+      };
+      gtk_entry_set_text(GTK_ENTRY(search_entry), "c");
+      pump_ms(350);
+      gtk_entry_set_text(GTK_ENTRY(search_entry), "cm");
+      pump_ms(350);
+      gtk_entry_set_text(GTK_ENTRY(search_entry), "cmatrix");
+      pump_ms(350);
+      check(window->history().current().rfind("search:", 0) == 0, "typing search opens a search page");
+      check(window->history().back_stack().size() == back_before + 1,
+            "search typing records Back history only once");
+      int visible_tiles = 0;
+      int hidden_tiles = 0;
+      walk(GTK_WIDGET(window->gobj()), [&](GtkWidget* widget) {
+        if (!GTK_IS_BUTTON(widget) ||
+            !gtk_style_context_has_class(gtk_widget_get_style_context(widget), "sc-tile")) {
+          return;
+        }
+        if (gtk_widget_is_visible(widget)) {
+          ++visible_tiles;
+        } else {
+          ++hidden_tiles;
+        }
+      });
+      check(visible_tiles >= 1 && visible_tiles < 8, "search hides tiles that do not match");
+      check(hidden_tiles > 0, "non-matching search tiles stay hidden after show_all");
+    }
 
     window->hide();
     delete window;

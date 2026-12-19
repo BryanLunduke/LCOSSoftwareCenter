@@ -68,13 +68,13 @@ HelperClient::~HelperClient() {
 
 bool HelperClient::start(const std::string& verb, const std::string& app_id, std::string* error,
                          bool autoremove) {
-  if (verb != "install" && verb != "remove" && verb != "recover") {
+  if (verb != "install" && verb != "remove" && verb != "recover" && verb != "update") {
     if (error != nullptr) {
       *error = "Internal error.";
     }
     return false;
   }
-  if (verb != "recover" && !valid_app_id(app_id)) {
+  if (verb != "recover" && verb != "update" && !valid_app_id(app_id)) {
     if (error != nullptr) {
       *error = "That program is not in the catalog.";
     }
@@ -94,8 +94,8 @@ bool HelperClient::start(const std::string& verb, const std::string& app_id, std
     return false;
   }
   std::vector<std::string> argv = {"pkexec", helper};
-  if (verb == "recover") {
-    argv.push_back("recover");
+  if (verb == "recover" || verb == "update") {
+    argv.push_back(verb);
   } else {
     argv.push_back(verb);
     argv.push_back(app_id);
@@ -229,6 +229,13 @@ void HelperClient::handle_line(const std::string& raw) {
     }
     if (cb_.on_phase) {
       cb_.on_phase(event.text);
+    }
+    return;
+  }
+  if (event.kind == HelperLineKind::Rate) {
+    started_work_ = true;
+    if (cb_.on_rate) {
+      cb_.on_rate(event.rate_bps, event.eta_sec);
     }
     return;
   }

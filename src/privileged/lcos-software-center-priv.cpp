@@ -16,6 +16,8 @@
 //   ERROR one line, then a non-zero exit
 //   OK
 
+#include "aptrate.hpp"
+#include "aptstamp.hpp"
 #include "catalog.hpp"
 #include "plan.hpp"
 #include "process.hpp"
@@ -105,6 +107,16 @@ void emit_progress(double fraction) {
   }
   char buf[64];
   std::snprintf(buf, sizeof buf, "PROGRESS %.3f", fraction);
+  emit_raw(buf);
+}
+
+void emit_rate(const AptRate& rate) {
+  if (!rate.have_speed && !rate.have_eta) {
+    return;
+  }
+  char buf[96];
+  std::snprintf(buf, sizeof buf, "RATE %.0f %d", rate.have_speed ? rate.bytes_per_sec : 0.0,
+                rate.have_eta ? rate.eta_sec : -1);
   emit_raw(buf);
 }
 
@@ -206,17 +218,19 @@ CommandOutput run_apt(const std::vector<std::string>& argv, bool stream, int ste
   opt.timeout_sec = simulate ? 180 : 2700;
   StreamHandlers handlers;
   handlers.on_status = [](const std::string& line) {
-    if (g_dpkg_started) {
-      return;
-    }
-    if (line.rfind("pmstatus", 0) == 0) {
+    if (!g_dpkg_started && line.rfind("pmstatus", 0) == 0) {
       g_dpkg_started = 1;
       emit_raw("PHASE dpkg");
     }
+    const AptRate rate = parse_apt_rate(line);
+    emit_rate(rate);
   };
   if (stream) {
     emit_log("# " + shell_quote_argv(argv));
-    handlers.on_log = [](const std::string& line) { emit_log(line); };
+    handlers.on_log = [](const std::string& line) {
+      emit_log(line);
+      emit_rate(parse_apt_rate(line));
+    };
     handlers.on_progress = [step, total](double fraction) {
       if (total <= 0) {
         return;
@@ -839,7 +853,14 @@ bool execute_sources(const std::vector<std::string>& argv, const Catalog& catalo
   return true;
 }
 
+bool g_force_update = false;
+bool g_added_vendor = false;
+
 bool run_update(int step, int total, std::string* error) {
+  if (!g_force_update && !g_added_vendor && apt_lists_are_fresh(3600)) {
+    emit_log("Package lists were updated recently; skipping apt-get update.");
+    return true;
+  }
   const CommandOutput result = run_apt({"apt-get", "update"}, true, step, total);
   if (result.spawn_error == "Cancelled.") {
     *error = result.spawn_error;
@@ -1099,6 +1120,9 @@ int execute_plan(const Plan& plan, const App& app, const Catalog& catalog) {
         break;
       case StepKind::WriteSources:
         ok = execute_sources(step.argv, catalog, &error);
+        if (ok) {
+          g_added_vendor = true;
+        }
         break;
       case StepKind::WritePin:
         ok = step.argv.size() >= 2 && execute_pin(catalog, step.argv[1], &error);
@@ -1137,9 +1161,25 @@ int main(int argc, char* argv[]) {
   ::setenv("NEEDRESTART_MODE", "a", 1);
   lcos::sc::install_helper_signals();
   const bool recover = argc == 2 && std::strcmp(argv[1], "recover") == 0;
+  const bool update = argc == 2 && std::strcmp(argv[1], "update") == 0;
   const bool install = argc == 3 && std::strcmp(argv[1], "install") == 0;
   const bool remove = (argc == 3 || argc == 4) && std::strcmp(argv[1], "remove") == 0;
   const bool no_autoremove = argc == 4 && std::strcmp(argv[3], "no-autoremove") == 0;
+  if (update) {
+    if (::geteuid() != 0) {
+      lcos::sc::emit_error("This program must be started as root, through pkexec.");
+      return 1;
+    }
+    std::string error;
+    lcos::sc::g_force_update = true;
+    lcos::sc::emit_raw("STEP 1/1 Refresh the package lists");
+    if (!lcos::sc::run_update(1, 1, &error)) {
+      lcos::sc::emit_error(error.empty() ? "Could not refresh the package lists." : error);
+      return 1;
+    }
+    lcos::sc::emit_raw("OK");
+    return 0;
+  }
   if (recover) {
     if (::geteuid() != 0) {
       lcos::sc::emit_error("This program must be started as root, through pkexec.");
@@ -1156,6 +1196,7 @@ int main(int argc, char* argv[]) {
   }
   if ((!install && !remove) || (argc == 4 && !no_autoremove)) {
     std::fprintf(stderr, "usage: %s install|remove <app-id> [no-autoremove]\n", argv[0]);
+    std::fprintf(stderr, "       %s update|recover\n", argv[0]);
     return 2;
   }
   if (::geteuid() != 0) {

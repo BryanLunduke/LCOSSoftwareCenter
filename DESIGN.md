@@ -19,15 +19,30 @@ accent, the red Remove button, the white text on the banner, and the monospace a
 * **Tiles:** a 64 px icon, the name, a two-line summary, and one chip for the
   source, or a green "Installed" tick. Clicking a tile opens the detail page.
 * **Detail page:** header card, one Install or Remove button, a notice bar,
-  a drawn screenshot, a Details card and the description. Version and size come
-  from dpkg when the program is installed, otherwise from `apt-cache show`, and
-  the catalog numbers are the fallback.
+  a drawn screenshot, a Details card and the description. The page opens at
+  once with catalog (or dpkg) numbers. Live version and size come from
+  `apt-cache show` and `apt-get -s install` on a worker thread; a small
+  spinner sits on the size line until those finish. Stale results are
+  ignored if the user has already left the page.
 * **Installed:** programs dpkg says are installed. Protected components that are
   actually installed are listed under "Part of LCOS" with a lock and no button.
+* **Pages:** Home, category, search, Installed and each detail page are kept
+  and reused. Search filters the existing tiles in place. Typing in Search
+  does not push a Back-history entry on every keystroke. After an install or
+  remove, the Installed badge on a tile is updated in place.
 * **Transaction dialog:** a numbered confirmation built from the same plan the
-  helper runs, then a progress view. The helper writes `STEP`, `PROGRESS` and
-  `LOG` lines; the log is monospace (Clearlooks does not style `textview.monospace`
-  on its own).
+  helper runs, then a progress view. The confirmation opens immediately with
+  catalog sizes; live apt sizes and unused-package lists fill in from a
+  worker thread. The helper writes `STEP`, `PROGRESS`, `RATE` and
+  `LOG` lines; the progress bar shows percent, download speed and ETA. The
+  log is monospace (Clearlooks does not style `textview.monospace` on its
+  own). A second Install or Remove while one is running is queued, and the
+  button and status bar say so.
+* **Keyboard:** app tiles can take focus, arrow keys move inside a grid, and
+  Ctrl+F jumps to the search entry.
+* **Package lists:** an install skips `apt-get update` when the lists were
+  updated within the last hour. Adding a new vendor repository, and File →
+  Refresh, always run `apt-get update`.
 
 The icons come from the installed icon theme (LCOS uses `elementary-xfce`).
 Apps the theme does not know get a drawn monogram. No logos are bundled.
@@ -49,7 +64,7 @@ Version and size fields are fallbacks. The window asks apt and dpkg at run time.
 
 | Source | Example | What the helper does |
 |---|---|---|
-| `devuan` / `lcos` | LibreOffice | `apt-get update`, simulate, `apt-get install -y` |
+| `devuan` / `lcos` | LibreOffice | `apt-get update` when the lists are older than an hour, simulate, `apt-get install -y` |
 | `vendor-repo` | Brave Origin, Ladybird | If not preconfigured: fetch the key over HTTPS into `/usr/share/keyrings`, write a deb822 `.sources` file with `Signed-By` (never `apt-key`, never `trusted=yes`), `apt-get update`, install |
 | `vendor-deb` | Steam | `apt-get update`, download the `.deb` over https from Valve hosts only, check the signed index and the control fields, `apt-get install -y ./file.deb` |
 
@@ -135,8 +150,8 @@ sudo ./_build/lcos-software-center-priv install galculator
 packaging/build-deb.sh
 ```
 
-`meson test` runs the catalog and safety tests with no display. The GUI test
-skips (exit 77) when `DISPLAY` and `WAYLAND_DISPLAY` are unset.
+`meson test` runs the catalog, safety and responsiveness tests with no display.
+The GUI test skips (exit 77) when `DISPLAY` and `WAYLAND_DISPLAY` are unset.
 
 Screenshot flags: `--show=home|installed|cat:<id>|app:<id>`, `--confirm=<id>`,
 `--progress=<id>:0.62` (draws the dialog and does not call pkexec), `--maximize`.
