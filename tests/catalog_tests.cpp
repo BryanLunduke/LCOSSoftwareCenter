@@ -60,7 +60,7 @@ int main() {
       ++user_apps;
     }
   }
-  check(user_apps >= 170 && user_apps <= 200, "curated app count");
+  check(user_apps >= 170 && user_apps <= 210, "curated app count");
   check(catalog.categories().size() == 9, "nine categories");
   check(catalog.category("terminal") != nullptr &&
             catalog.category("terminal")->name == "Terminal",
@@ -82,7 +82,8 @@ int main() {
             remmina->packages[0] == "remmina" && remmina->packages[1] == "remmina-plugin-vnc",
         "remmina installs the VNC plugin too");
   for (const char* left_out : {"fish", "alacritty", "bat", "ripgrep", "fd-find", "konsole", "kitty",
-                               "pinta", "virtualbox", "veracrypt", "chromium", "brave-browser"}) {
+                               "pinta", "virtualbox", "veracrypt", "chromium", "brave-browser",
+                               "winehq", "tailscale", "mullvad-vpn", "proton-vpn", "protonvpn"}) {
     check(catalog.find(left_out) == nullptr, std::string("left out ") + left_out);
   }
   for (const char* emulator : {"xterm", "rxvt-unicode", "lxterminal", "mate-terminal", "sakura",
@@ -90,9 +91,57 @@ int main() {
     const App* app = catalog.find(emulator);
     check(app != nullptr && app->category == "system", std::string(emulator) + " is a system tool");
   }
-  for (const char* must : {"steam", "brave-origin", "ladybird", "libreoffice"}) {
+  for (const char* must : {"steam", "brave-origin", "ladybird", "libreoffice", "google-chrome",
+                           "grok-bot", "cursor", "spotify", "vscode", "signal", "1password",
+                           "vivaldi", "microsoft-edge", "opera", "sublime-text", "slack",
+                           "claude-desktop", "dropbox", "docker", "plex", "nordvpn"}) {
     check(catalog.find(must) != nullptr, std::string("catalog has ") + must);
   }
+  const char* vendor_ids[] = {"google-chrome", "grok-bot",     "cursor", "spotify", "vscode",
+                              "signal",        "1password",    "vivaldi", "microsoft-edge",
+                              "opera",         "sublime-text", "slack",  "claude-desktop",
+                              "dropbox",       "docker",       "plex",   "nordvpn"};
+  for (const char* id : vendor_ids) {
+    const App* app = catalog.find(id);
+    check(app != nullptr && app->source == SourceType::VendorRepo, std::string(id) + " is vendor-repo");
+    if (app == nullptr) {
+      continue;
+    }
+    const Repo* repo = catalog.repo(app->repo_id);
+    check(repo != nullptr, std::string(id) + " names a repo");
+    if (repo == nullptr) {
+      continue;
+    }
+    check(repo->architectures == "amd64", repo->id + " is amd64");
+    check(repo->signed_by.rfind("/usr/share/keyrings/", 0) == 0, repo->id + " keyring path");
+    check(!repo->preconfigured, repo->id + " is added on install");
+    check(repo->key_url.rfind("https://", 0) == 0, repo->id + " key over https");
+    const Plan plan = plan_install(*app, catalog);
+    check(plan_has(plan, "lcos-sc-fetch"), std::string(id) + " downloads its signing key");
+    check(plan_has(plan, repo->signed_by), std::string(id) + " stores the key under /usr/share/keyrings");
+    check(plan_has(plan_remove(*app, catalog), "lcos-sc-drop-vendor"),
+          std::string(id) + " drops its apt source on remove");
+  }
+  const Repo* spotify_repo = catalog.repo("spotify");
+  check(spotify_repo != nullptr &&
+            spotify_repo->key_url == "https://download.spotify.com/debian/pubkey_5384CE82BA52C83A.gpg",
+        "spotify uses the current signing key");
+  const Repo* plex_repo = catalog.repo("plex");
+  check(plex_repo != nullptr && plex_repo->uris == "https://repo.plex.tv/deb" &&
+            plex_repo->key_url == "https://downloads.plex.tv/plex-keys/PlexSign.v2.key",
+        "plex uses the current repo and signing key");
+  const Repo* sublime_repo = catalog.repo("sublime-text");
+  check(sublime_repo != nullptr && sublime_repo->suites == "apt/stable/" &&
+            sublime_repo->components.empty(),
+        "sublime text is a flat apt repository");
+  const App* nordvpn = catalog.find("nordvpn");
+  check(nordvpn != nullptr && nordvpn->packages.size() == 2 && nordvpn->packages[0] == "nordvpn" &&
+            nordvpn->packages[1] == "nordvpn-gui",
+        "nordvpn installs the GUI too");
+  const App* chrome = catalog.find("google-chrome");
+  check(chrome != nullptr && chrome->packages.size() == 1 &&
+            chrome->packages[0] == "google-chrome-stable",
+        "google chrome installs google-chrome-stable");
   check(catalog.find("brave-browser") == nullptr, "full brave-browser is not offered");
   for (const auto& id : catalog.picks()) {
     check(catalog.find(id) != nullptr, "pick exists: " + id);
