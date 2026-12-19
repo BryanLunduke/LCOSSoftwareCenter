@@ -1,3 +1,16 @@
+lcos-software-center (1.1.0-9) unstable; urgency=medium
+
+  * Bundle real catalog icons, screenshots and featured banner artwork.
+    Icons fall back to the GTK theme, then a monogram. Detail pages show a
+    screenshot gallery with a click-to-enlarge lightbox.
+  * The Home featured banner uses per-app artwork and a gentle auto-crossfade
+    that pauses on hover or after the arrow buttons.
+  * Tiles lift on hover and show Install, Open or Queued. Tiles and the
+    detail header use friendlier source labels; the Details card keeps the
+    raw source names.
+
+ -- Lunduke Journal <bryan@lunduke.com>  Sat, 19 Dec 2026 09:00:00 +0000
+
 lcos-software-center (1.1.0-8) unstable; urgency=medium
 
   * Detail pages, confirmation dialogs and unused-package checks no longer

@@ -33,6 +33,19 @@ button.sc-tile {
 button.sc-tile:hover {
   background-color: mix(@theme_base_color, @theme_selected_bg_color, 0.10);
   border-color: @theme_selected_bg_color;
+  box-shadow: 0 6px 14px alpha(black, 0.18);
+}
+button.sc-tile-action {
+  padding: 3px 12px;
+  border-radius: 4px;
+  background-image: linear-gradient(to bottom, shade(@theme_selected_bg_color, 1.12), shade(@theme_selected_bg_color, 0.82));
+  border: 1px solid shade(@theme_selected_bg_color, 0.62);
+  color: @theme_selected_fg_color;
+}
+button.sc-tile-action label { color: @theme_selected_fg_color; }
+button.sc-shot-thumb {
+  padding: 2px;
+  border-radius: 3px;
 }
 button.sc-tile:active {
   background-color: mix(@theme_base_color, @theme_selected_bg_color, 0.22);

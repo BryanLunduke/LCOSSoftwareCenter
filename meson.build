@@ -12,6 +12,7 @@ project(
 )
 
 gtkmm_dep = dependency('gtkmm-3.0', version: '>=3.24')
+giomm_dep = dependency('giomm-2.4')
 glib_dep = dependency('glib-2.0')
 
 datadir = get_option('prefix') / get_option('datadir') / 'lcos-software-center'
@@ -41,6 +42,8 @@ core_lib = static_library(
     'src/aptrate.cpp',
     'src/navhistory.cpp',
     'src/txqueue.cpp',
+    'src/media.cpp',
+    'src/banner.cpp',
     'src/style.cpp',
   ),
   include_directories: sc_inc,
@@ -53,7 +56,7 @@ executable(
         'src/apt_worker.cpp'),
   link_with: core_lib,
   include_directories: sc_inc,
-  dependencies: [gtkmm_dep, glib_dep, thread_dep],
+  dependencies: [gtkmm_dep, giomm_dep, glib_dep, thread_dep],
   install: true,
 )
 
@@ -100,12 +103,22 @@ gui_tests = executable(
         'src/apt_worker.cpp'),
   link_with: core_lib,
   include_directories: sc_inc,
-  dependencies: [gtkmm_dep, glib_dep, thread_dep],
+  dependencies: [gtkmm_dep, giomm_dep, glib_dep, thread_dep],
 )
 # Skips with exit 77 when there is no display. The CSS check still runs first.
 test('gui', gui_tests, timeout: 60, is_parallel: false)
 
+visual_tests = executable(
+  'lcos-software-center-visual-tests',
+  files('tests/visual_tests.cpp'),
+  link_with: core_lib,
+  include_directories: sc_inc,
+  dependencies: glib_dep,
+)
+test('visual', visual_tests)
+
 install_data('data/catalog.ini', install_dir: datadir)
+install_subdir('data/media', install_dir: datadir)
 install_data('data/org.lunduke.LcosSoftwareCenter.desktop',
              install_dir: get_option('datadir') / 'applications')
 install_data('data/org.lunduke.LcosSoftwareCenter.metainfo.xml',
