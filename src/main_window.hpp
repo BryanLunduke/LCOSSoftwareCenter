@@ -2,19 +2,30 @@
 
 #pragma once
 
+#include "apt_worker.hpp"
+#include "aptrate.hpp"
 #include "catalog.hpp"
 #include "installed.hpp"
+#include "navhistory.hpp"
+#include "txqueue.hpp"
 
+#include <glibmm/dispatcher.h>
 #include <gtkmm/applicationwindow.h>
 #include <gtkmm/box.h>
+#include <gtkmm/checkbutton.h>
+#include <gtkmm/flowbox.h>
 #include <gtkmm/label.h>
 #include <gtkmm/listbox.h>
 #include <gtkmm/menubar.h>
 #include <gtkmm/scrolledwindow.h>
 #include <gtkmm/searchentry.h>
+#include <gtkmm/spinner.h>
 #include <gtkmm/toolbar.h>
 #include <gtkmm/toolbutton.h>
+#include <gtkmm/widget.h>
+#include <gtkmm/bin.h>
 
+#include <cstdint>
 #include <map>
 #include <memory>
 #include <string>
@@ -28,6 +39,7 @@ class HelperClient;
 class MainWindow : public Gtk::ApplicationWindow {
  public:
   MainWindow(Catalog* catalog, InstalledIndex* state);
+  ~MainWindow() override;
 
   // Page keys: "home", "installed", "cat:<id>", "app:<id>", "search:<text>".
   void navigate(const std::string& key, bool record = true);
@@ -37,34 +49,81 @@ class MainWindow : public Gtk::ApplicationWindow {
   // When only_if_needed is set, the dialog appears only if dpkg was interrupted.
   void offer_repair(bool only_if_needed);
 
+  const PageHistory& history() const { return history_; }
+  const TxQueue& queue() const { return queue_; }
+
  protected:
   bool on_delete_event(GdkEventAny* event) override;
+  bool on_key_press_event(GdkEventKey* event) override;
 
  private:
+  struct ShownFacts {
+    std::string version;
+    long disk_kb = 0;
+    long download_bytes = 0;
+  };
+  struct TileBits {
+    std::string app_id;
+    Gtk::Box* foot = nullptr;
+  };
+  struct DetailBits {
+    std::string app_id;
+    Gtk::Label* size_line = nullptr;
+    Gtk::Label* version = nullptr;
+    Gtk::Label* download = nullptr;
+    Gtk::Label* disk = nullptr;
+    Gtk::Spinner* spinner = nullptr;
+    Gtk::Box* action = nullptr;
+  };
+  struct SearchBits {
+    Gtk::Label* subtitle = nullptr;
+    Gtk::Label* empty = nullptr;
+    Gtk::Widget* matches_title = nullptr;
+    Gtk::FlowBox* flow = nullptr;
+    std::map<std::string, Gtk::Widget*> tiles;
+  };
+
   Gtk::MenuBar* build_menu();
   Gtk::Toolbar* build_toolbar();
   Gtk::Widget* build_sidebar();
   Gtk::Widget* build_home();
   Gtk::Widget* build_category(const std::string& id);
-  Gtk::Widget* build_search(const std::string& text);
+  Gtk::Widget* build_search();
   Gtk::Widget* build_detail(const std::string& id);
   Gtk::Widget* build_installed();
-  Gtk::Widget* build_grid(const std::vector<const App*>& apps);
-  Gtk::Widget* build_tile(const App& app);
+  Gtk::Widget* build_grid(const std::vector<const App*>& apps, const std::string& page_key);
+  Gtk::Widget* build_tile(const App& app, const std::string& page_key);
   Gtk::Widget* build_page_header(const std::string& icon, const std::string& title,
                                  const std::string& subtitle);
   Gtk::Widget* build_action_button(const App& app, bool big);
+  Gtk::Widget* ensure_page(const std::string& key);
+  void show_page(Gtk::Widget* frame);
+  void drop_page(const std::string& key);
+  void apply_search_filter(const std::string& text);
+  bool move_grid_focus(int dx, int dy);
   void show_featured(int index);
   void sync_sidebar(const std::string& key);
   void update_status();
   void go_back();
   void go_forward();
+  void apply_search_typed();
+  ShownFacts catalog_facts(const App& app) const;
+  ShownFacts merge_live(ShownFacts shown, const Candidate& live, const TransactionSize& totals) const;
+  void request_detail_facts(const std::string& app_id);
+  void apply_detail_facts(const std::string& app_id, const ShownFacts& facts, bool loading);
+  void drain_apt_results();
+  void warm_catalog();
+  void refresh_after_change();
+  void refresh_tile_badges();
+  void refresh_action_buttons();
+  void start_list_refresh();
+  void process_queue();
+  std::string size_line_text(const App& app, const ShownFacts& facts, bool installed) const;
 
   Catalog* catalog_;
   InstalledIndex* state_;
+  PageHistory history_;
   std::string current_;
-  std::vector<std::string> back_;
-  std::vector<std::string> forward_;
   Gtk::Box root_{Gtk::ORIENTATION_VERTICAL};
   Gtk::ScrolledWindow content_;
   Gtk::ListBox* sidebar_list_ = nullptr;
@@ -78,6 +137,30 @@ class MainWindow : public Gtk::ApplicationWindow {
   Gtk::Box* banner_slot_ = nullptr;
   sigc::connection search_debounce_;
 
+  std::map<std::string, Gtk::Widget*> pages_;
+  std::map<std::string, std::vector<TileBits>> page_tiles_;
+  std::map<std::string, DetailBits> details_;
+  SearchBits search_bits_;
+  std::map<std::string, std::vector<Gtk::Widget*>> action_buttons_;
+
+  Glib::Dispatcher apt_done_;
+  AptWorker worker_;
+  std::uint64_t detail_gen_ = 0;
+  std::uint64_t confirm_gen_ = 0;
+  bool warmed_ = false;
+
+  TxQueue queue_;
+  std::string active_tx_;
+
+  struct ConfirmBits {
+    Gtk::Label* size_label = nullptr;
+    Gtk::Box* confirm = nullptr;
+    Gtk::CheckButton* cleanup = nullptr;
+    bool install = true;
+    std::string app_id;
+  };
+  ConfirmBits confirm_;
+
   struct Operation {
     bool closed = false;
     bool running = false;
@@ -86,6 +169,7 @@ class MainWindow : public Gtk::ApplicationWindow {
     sigc::connection pulse;
   };
   std::shared_ptr<Operation> busy_;
+  AptRate live_rate_;
 };
 
 }  // namespace sc

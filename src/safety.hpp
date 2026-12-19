@@ -46,13 +46,15 @@ std::map<std::string, PackageFact> parse_dpkg_facts(const std::string& text);
 std::string removal_refusal(const std::vector<std::string>& removed,
                             const std::map<std::string, PackageFact>& facts);
 
-enum class HelperLineKind { Step, Progress, Log, Error, Ok, Phase };
+enum class HelperLineKind { Step, Progress, Log, Error, Ok, Phase, Rate };
 
 struct HelperLine {
   HelperLineKind kind = HelperLineKind::Log;
   int step = 0;
   int total = 0;
   double progress = 0;
+  double rate_bps = 0;
+  int eta_sec = -1;
   std::string text;
 };
 

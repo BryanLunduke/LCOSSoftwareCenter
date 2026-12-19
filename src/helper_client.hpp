@@ -21,6 +21,7 @@ struct HelperCallbacks {
   std::function<void(const std::string& line)> on_log;
   std::function<void(int code, const std::string& error)> on_done;
   std::function<void(const std::string& phase)> on_phase;
+  std::function<void(double bytes_per_sec, int eta_sec)> on_rate;
 };
 
 class HelperClient : public std::enable_shared_from_this<HelperClient> {

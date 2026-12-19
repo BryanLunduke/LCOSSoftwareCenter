@@ -34,6 +34,15 @@ button.sc-tile:hover {
   background-color: mix(@theme_base_color, @theme_selected_bg_color, 0.10);
   border-color: @theme_selected_bg_color;
 }
+button.sc-tile:active {
+  background-color: mix(@theme_base_color, @theme_selected_bg_color, 0.22);
+  border-color: @theme_selected_bg_color;
+  box-shadow: inset 0 1px 3px alpha(black, 0.18);
+}
+button.sc-tile:focus {
+  border-color: @theme_selected_bg_color;
+  box-shadow: 0 0 0 2px alpha(@theme_selected_bg_color, 0.45);
+}
 .sc-chip {
   padding: 1px 8px; border-radius: 9px;
   background-color: alpha(@theme_fg_color, 0.07);
@@ -80,6 +89,14 @@ button.sc-big-button.suggested-action, .sc-go.suggested-action {
 }
 button.sc-big-button.suggested-action:hover, .sc-go.suggested-action:hover {
   background-image: linear-gradient(to bottom, shade(@theme_selected_bg_color, 1.22), shade(@theme_selected_bg_color, 0.9));
+}
+button.sc-big-button.suggested-action:active, .sc-go.suggested-action:active {
+  background-image: linear-gradient(to bottom, shade(@theme_selected_bg_color, 0.82), shade(@theme_selected_bg_color, 0.7));
+  box-shadow: inset 0 1px 3px alpha(black, 0.28);
+}
+button.sc-big-button.destructive-action:active, .sc-go.destructive-action:active {
+  background-image: linear-gradient(to bottom, #a8352b, #7d241c);
+  box-shadow: inset 0 1px 3px alpha(black, 0.28);
 }
 button.sc-big-button.suggested-action label, .sc-go.suggested-action label { color: @theme_selected_fg_color; }
 button.sc-big-button.destructive-action, .sc-go.destructive-action {

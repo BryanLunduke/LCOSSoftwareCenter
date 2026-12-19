@@ -319,6 +319,17 @@ HelperLine parse_helper_line(const std::string& raw) {
     event.text = line.substr(6);
     return event;
   }
+  if (line.rfind("RATE ", 0) == 0) {
+    event.kind = HelperLineKind::Rate;
+    event.text = line.substr(5);
+    double speed = 0;
+    int eta = -1;
+    if (std::sscanf(event.text.c_str(), "%lf %d", &speed, &eta) >= 1) {
+      event.rate_bps = speed;
+      event.eta_sec = eta;
+    }
+    return event;
+  }
   if (line.rfind("STEP ", 0) == 0) {
     int n = 0;
     int m = 0;

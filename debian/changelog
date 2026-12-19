@@ -1,3 +1,20 @@
+lcos-software-center (1.1.0-8) unstable; urgency=medium
+
+  * Detail pages, confirmation dialogs and unused-package checks no longer
+    freeze the window while apt runs. Catalog sizes show at once, and live
+    apt numbers fill in from a worker thread.
+  * Apt version and size results are cached until the package lists or dpkg
+    status change, so revisiting a detail page is instant.
+  * Home, category, search and detail pages are reused. Search filters tiles
+    in place and does not add a Back-history entry on every keystroke.
+  * Install skips apt-get update when the package lists are less than an
+    hour old. Adding a vendor repository, and File → Refresh, still update.
+  * Tiles show a pressed state and can take keyboard focus. Ctrl+F jumps to
+    Search. The progress dialog shows download speed and ETA, and extra
+    installs can be queued.
+
+ -- Lunduke Journal <bryan@lunduke.com>  Sat, 19 Dec 2026 08:00:00 +0000
+
 lcos-software-center (1.1.0-7) unstable; urgency=medium
 
   * Error details and the apt log no longer show the base distribution's

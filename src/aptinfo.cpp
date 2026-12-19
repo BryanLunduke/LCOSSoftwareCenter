@@ -2,11 +2,11 @@
 
 #include "aptinfo.hpp"
 
+#include "aptcache.hpp"
 #include "process.hpp"
 #include "safety.hpp"
 
 #include <cstdlib>
-#include <map>
 #include <set>
 #include <sstream>
 
@@ -15,6 +15,10 @@ namespace sc {
 
 Candidate apt_candidate(const std::vector<std::string>& packages) {
   Candidate candidate;
+  const std::string key = apt_packages_key(packages);
+  if (apt_result_cache().lookup_candidate(key, &candidate)) {
+    return candidate;
+  }
   std::vector<std::string> argv = {"apt-cache", "show"};
   for (const auto& pkg : packages) {
     if (!valid_package_name(pkg)) {
@@ -93,6 +97,7 @@ Candidate apt_candidate(const std::vector<std::string>& packages) {
   }
   finish();
   candidate.known = !candidate.version.empty();
+  apt_result_cache().store_candidate(key, candidate);
   return candidate;
 }
 
@@ -177,11 +182,9 @@ TransactionSize simulate_install_size(const std::vector<std::string>& packages) 
   if (packages.empty()) {
     return size;
   }
-  static std::map<std::string, TransactionSize> cache;
-  const std::string key = join(packages, " ");
-  const auto cached = cache.find(key);
-  if (cached != cache.end()) {
-    return cached->second;
+  const std::string key = apt_packages_key(packages);
+  if (apt_result_cache().lookup_install(key, &size)) {
+    return size;
   }
   std::vector<std::string> argv = {"apt-get", "-s", "install", "-y"};
   argv.insert(argv.end(), packages.begin(), packages.end());
@@ -219,13 +222,18 @@ TransactionSize simulate_install_size(const std::vector<std::string>& packages) 
     return size;
   }
   size.known = true;
-  cache[key] = size;
+  apt_result_cache().store_install(key, size);
   return size;
 }
 
 std::vector<std::string> simulate_autoremove_extras(const std::vector<std::string>& packages) {
   if (packages.empty()) {
     return {};
+  }
+  const std::string key = apt_packages_key(packages);
+  std::vector<std::string> cached;
+  if (apt_result_cache().lookup_autoremove(key, &cached)) {
+    return cached;
   }
   std::vector<std::string> plain = {"apt-get", "-s", "remove"};
   plain.insert(plain.end(), packages.begin(), packages.end());
@@ -247,6 +255,7 @@ std::vector<std::string> simulate_autoremove_extras(const std::vector<std::strin
       extra.push_back(pkg);
     }
   }
+  apt_result_cache().store_autoremove(key, extra);
   return extra;
 }
 

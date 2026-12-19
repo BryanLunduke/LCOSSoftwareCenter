@@ -25,6 +25,8 @@ add_project_arguments(
 
 sc_inc = include_directories('src')
 
+thread_dep = dependency('threads')
+
 core_lib = static_library(
   'lcos_sc_core',
   files(
@@ -34,18 +36,24 @@ core_lib = static_library(
     'src/process.cpp',
     'src/installed.cpp',
     'src/aptinfo.cpp',
+    'src/aptstamp.cpp',
+    'src/aptcache.cpp',
+    'src/aptrate.cpp',
+    'src/navhistory.cpp',
+    'src/txqueue.cpp',
     'src/style.cpp',
   ),
   include_directories: sc_inc,
-  dependencies: glib_dep,
+  dependencies: [glib_dep, thread_dep],
 )
 
 executable(
   'lcos-software-center',
-  files('src/main.cpp', 'src/main_window.cpp', 'src/widgets.cpp', 'src/helper_client.cpp'),
+  files('src/main.cpp', 'src/main_window.cpp', 'src/widgets.cpp', 'src/helper_client.cpp',
+        'src/apt_worker.cpp'),
   link_with: core_lib,
   include_directories: sc_inc,
-  dependencies: [gtkmm_dep, glib_dep],
+  dependencies: [gtkmm_dep, glib_dep, thread_dep],
   install: true,
 )
 
@@ -54,7 +62,7 @@ executable(
   files('src/privileged/lcos-software-center-priv.cpp'),
   link_with: core_lib,
   include_directories: sc_inc,
-  dependencies: glib_dep,
+  dependencies: [glib_dep, thread_dep],
   install: true,
   install_dir: get_option('libexecdir'),
 )
@@ -77,12 +85,22 @@ safety_tests = executable(
 )
 test('safety', safety_tests)
 
-gui_tests = executable(
-  'lcos-software-center-gui-tests',
-  files('tests/gui_tests.cpp', 'src/main_window.cpp', 'src/widgets.cpp', 'src/helper_client.cpp'),
+responsive_tests = executable(
+  'lcos-software-center-responsive-tests',
+  files('tests/responsive_tests.cpp'),
   link_with: core_lib,
   include_directories: sc_inc,
-  dependencies: [gtkmm_dep, glib_dep],
+  dependencies: [glib_dep, thread_dep],
+)
+test('responsive', responsive_tests)
+
+gui_tests = executable(
+  'lcos-software-center-gui-tests',
+  files('tests/gui_tests.cpp', 'src/main_window.cpp', 'src/widgets.cpp', 'src/helper_client.cpp',
+        'src/apt_worker.cpp'),
+  link_with: core_lib,
+  include_directories: sc_inc,
+  dependencies: [gtkmm_dep, glib_dep, thread_dep],
 )
 # Skips with exit 77 when there is no display. The CSS check still runs first.
 test('gui', gui_tests, timeout: 60, is_parallel: false)
