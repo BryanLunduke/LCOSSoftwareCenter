@@ -1173,9 +1173,19 @@ void MainWindow::show_featured(int index, bool manual) {
   nav->set_margin_bottom(4);
   auto* prev = Gtk::manage(new Gtk::Button());
   prev->set_image(*make_ui_icon("go-previous", 16));
+  prev->set_always_show_image(true);
+  if (Gtk::Widget* image = prev->get_image()) {
+    image->set_no_show_all(false);
+    image->show();
+  }
   prev->signal_clicked().connect([this] { show_featured(featured_index_ - 1, true); });
   auto* next = Gtk::manage(new Gtk::Button());
   next->set_image(*make_ui_icon("go-next", 16));
+  next->set_always_show_image(true);
+  if (Gtk::Widget* image = next->get_image()) {
+    image->set_no_show_all(false);
+    image->show();
+  }
   next->signal_clicked().connect([this] { show_featured(featured_index_ + 1, true); });
   std::string dots;
   for (int i = 0; i < static_cast<int>(featured.size()); ++i) {

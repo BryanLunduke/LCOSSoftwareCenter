@@ -321,6 +321,26 @@ int main(int argc, char** argv) {
       }
     });
     check(gimp_arrows >= 2, "multi-screenshot gimp gallery shows prev/next");
+    int gallery_arrow_icons = 0;
+    walk(GTK_WIDGET(window->gobj()), [&](GtkWidget* widget) {
+      if (!GTK_IS_BUTTON(widget) || !gtk_widget_get_visible(widget)) {
+        return;
+      }
+      const char* tip = gtk_widget_get_tooltip_text(widget);
+      if (tip == nullptr || (std::strstr(tip, "Previous screenshot") == nullptr &&
+                             std::strstr(tip, "Next screenshot") == nullptr)) {
+        return;
+      }
+      GtkWidget* image = gtk_button_get_image(GTK_BUTTON(widget));
+      if (image != nullptr && gtk_widget_get_visible(image)) {
+        GtkAllocation alloc{};
+        gtk_widget_get_allocation(image, &alloc);
+        if (alloc.width >= 8 && alloc.height >= 8) {
+          ++gallery_arrow_icons;
+        }
+      }
+    });
+    check(gallery_arrow_icons >= 2, "detail gallery prev/next buttons show arrow icons");
 
     window->navigate("app:sublime-text");
     while (g_main_context_pending(nullptr)) {

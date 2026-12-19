@@ -83,6 +83,19 @@ Gtk::Widget* themed_icon(const std::string& name, int px) {
 
 }  // namespace
 
+void reveal_button_image(Gtk::Button* button) {
+  if (button == nullptr) {
+    return;
+  }
+  button->set_always_show_image(true);
+  if (Gtk::Widget* image = button->get_image()) {
+    // GtkButton marks the image no-show-all when gtk-button-images is off.
+    // The detail page rehide pass would then hide the arrow after show_all().
+    image->set_no_show_all(false);
+    image->show();
+  }
+}
+
 Gtk::Image* make_ui_icon(const std::string& name, int px) {
   auto* image = Gtk::manage(new Gtk::Image());
   const std::string bundled = bundled_ui_icon_path(name);
@@ -91,6 +104,7 @@ Gtk::Image* make_ui_icon(const std::string& name, int px) {
       auto pix = Gdk::Pixbuf::create_from_file(bundled, px, px, true);
       image->set(pix);
       image->set_size_request(px, px);
+      image->show();
       return image;
     } catch (const Glib::Error&) {
     }
@@ -108,6 +122,7 @@ Gtk::Image* make_ui_icon(const std::string& name, int px) {
   }
   image->set_from_icon_name(use, Gtk::ICON_SIZE_DIALOG);
   image->set_pixel_size(px);
+  image->show();
   return image;
 }
 
@@ -372,9 +387,11 @@ ScreenshotGallery::ScreenshotGallery(const std::string& app_name, const std::vec
   auto* hero_row = Gtk::manage(new Gtk::Box(Gtk::ORIENTATION_HORIZONTAL, 6));
   prev_ = Gtk::manage(new Gtk::Button());
   prev_->set_image(*make_ui_icon("go-previous", 16));
+  reveal_button_image(prev_);
   prev_->set_tooltip_text("Previous screenshot");
   next_ = Gtk::manage(new Gtk::Button());
   next_->set_image(*make_ui_icon("go-next", 16));
+  reveal_button_image(next_);
   next_->set_tooltip_text("Next screenshot");
   auto* click = Gtk::manage(new Gtk::EventBox());
   click->set_tooltip_text("Click to enlarge");
@@ -429,8 +446,10 @@ void ScreenshotGallery::show_index(int index) {
   next_->set_no_show_all(!many);
   thumbs_->set_no_show_all(!many);
   if (many) {
-    prev_->show();
-    next_->show();
+    reveal_button_image(prev_);
+    reveal_button_image(next_);
+    prev_->show_all();
+    next_->show_all();
     thumbs_->show_all();
   } else {
     prev_->hide();
@@ -461,9 +480,11 @@ void ScreenshotGallery::open_lightbox() {
   auto* row = Gtk::manage(new Gtk::Box(Gtk::ORIENTATION_HORIZONTAL, 8));
   auto* prev = Gtk::manage(new Gtk::Button());
   prev->set_image(*make_ui_icon("go-previous", 16));
+  reveal_button_image(prev);
   prev->set_tooltip_text("Previous screenshot");
   auto* next = Gtk::manage(new Gtk::Button());
   next->set_image(*make_ui_icon("go-next", 16));
+  reveal_button_image(next);
   next->set_tooltip_text("Next screenshot");
   auto* image = make_image(paths_[static_cast<size_t>(index_)], 880, 520);
   row->pack_start(*prev, false, false);
