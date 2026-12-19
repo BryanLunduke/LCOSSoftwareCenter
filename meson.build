@@ -117,6 +117,15 @@ visual_tests = executable(
 )
 test('visual', visual_tests)
 
+worker_tests = executable(
+  'lcos-software-center-worker-tests',
+  files('tests/worker_tests.cpp', 'src/apt_worker.cpp'),
+  link_with: core_lib,
+  include_directories: sc_inc,
+  dependencies: [glib_dep, thread_dep],
+)
+test('worker', worker_tests)
+
 install_data('data/catalog.ini', install_dir: datadir)
 install_subdir('data/media', install_dir: datadir)
 install_data('data/org.lunduke.LcosSoftwareCenter.desktop',

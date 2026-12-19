@@ -6,6 +6,7 @@ window never downloads artwork at runtime.
     data/media/icons/<app-id>.png
     data/media/screenshots/<app-id>/1.jpg …
     data/media/banners/<app-id>.jpg
+    data/media/ui/<icon-name>.png
 
 Refresh from Debian DEP-11, screenshots.debian.net, Flathub and upstream pages:
 

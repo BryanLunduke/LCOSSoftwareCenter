@@ -142,6 +142,29 @@ int main() {
   check(chrome != nullptr && chrome->packages.size() == 1 &&
             chrome->packages[0] == "google-chrome-stable",
         "google chrome installs google-chrome-stable");
+  check(chrome != nullptr && source_short(*chrome) == "Google Chrome repository",
+        "google chrome has a named vendor source");
+  const App* vscode = catalog.find("vscode");
+  check(vscode != nullptr && vscode->license.find("Proprietary") == 0,
+        "microsoft vs code is labeled proprietary");
+  check(vscode != nullptr && source_friendly(*vscode) == "Proprietary",
+        "vs code friendly source is proprietary");
+  const App* spotify = catalog.find("spotify");
+  check(spotify != nullptr && spotify->installed_kb == 139688, "spotify has an installed size");
+  for (const auto& app : catalog.apps()) {
+    check(app.installed_kb > 0, app.id + " has InstalledSize");
+    if (app.source == SourceType::VendorRepo) {
+      check(source_short(app) != "Vendor repository", app.id + " has a named vendor source");
+    }
+  }
+  if (sublime_repo != nullptr) {
+    check(format_repo_suite(*sublime_repo) == "apt/stable",
+          "flat apt suite omits the trailing slash and empty component");
+  }
+  const Repo* chrome_repo = catalog.repo("google-chrome");
+  check(chrome_repo != nullptr && format_repo_suite(*chrome_repo) == "stable / main",
+        "normal apt suite keeps suite / component");
+  check(catalog.repos().size() >= 19, "catalog lists brave, ladybird and the 17 vendor repos");
   check(catalog.find("brave-browser") == nullptr, "full brave-browser is not offered");
   for (const auto& id : catalog.picks()) {
     check(catalog.find(id) != nullptr, "pick exists: " + id);
