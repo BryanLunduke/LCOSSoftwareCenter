@@ -25,6 +25,8 @@ bool valid_sources_path(const std::string& path);
 bool valid_cache_deb_path(const std::string& path, const std::string& app_id);
 std::string cache_deb_path(const std::string& app_id);
 
+// Flat apt repos put the index under Suites ending in '/' and omit Components.
+bool repo_is_flat(const Repo& repo);
 // Empty when a repository field is not safe to write into a sources file.
 std::string deb822_sources(const Repo& repo);
 
@@ -97,6 +99,9 @@ std::string repository_fetch_error(const std::string& apt_output);
 std::string hide_base_codename(const std::string& text);
 
 bool host_is_or_subdomain(const std::string& host, const std::string& parent);
+// Hosts allowed when fetching a vendor-repo signing key. packagecloud.io keys
+// may redirect to CloudFront; every other vendor key stays on its own host.
+std::vector<std::string> vendor_key_download_hosts(const std::string& key_url);
 // https only, no userinfo, port 443 or omitted, host matches one parent.
 bool url_host_allowed(const std::string& url, const std::vector<std::string>& parents);
 

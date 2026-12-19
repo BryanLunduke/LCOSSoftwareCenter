@@ -128,6 +128,16 @@ bool Catalog::load(const std::string& path, std::string* error) {
       repo.origin = get(kf, g, "Origin");
       repo.pin_packages = get_list(kf, g, "PinPackages");
       repo.preconfigured = get_bool(kf, g, "Preconfigured", false);
+      const bool flat = !repo.suites.empty() && repo.suites.back() == '/' && repo.components.empty();
+      if (repo.name.empty() || repo.sources_path.empty() || repo.uris.empty() || repo.suites.empty() ||
+          repo.architectures.empty() || repo.key_url.empty() || repo.signed_by.empty() ||
+          (!flat && repo.components.empty())) {
+        if (error != nullptr) {
+          *error = "invalid entry [" + group + "]";
+        }
+        ok = false;
+        break;
+      }
       repos_.push_back(repo);
       continue;
     }

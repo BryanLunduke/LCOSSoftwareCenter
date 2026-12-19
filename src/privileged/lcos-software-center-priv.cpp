@@ -796,7 +796,7 @@ bool execute_fetch(const std::vector<std::string>& argv, const App& app, const C
     const Repo* repo = catalog.repo(app.repo_id);
     if (repo != nullptr && url == repo->key_url && dest == repo->signed_by &&
         valid_keyring_path(dest)) {
-      const std::vector<std::string> hosts = {host_of(url)};
+      const std::vector<std::string> hosts = vendor_key_download_hosts(url);
       if (!download(url, dest, 2L * 1024L * 1024L, 120, hosts, error)) {
         return false;
       }

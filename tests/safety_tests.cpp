@@ -48,6 +48,8 @@ int main() {
   check(valid_https_url("https://repo.steampowered.com/steam/archive/stable/steam_latest.deb"),
         "steam url");
   check(valid_https_url("https://apt.ladybird.org/ladybird.asc"), "ladybird key url");
+  check(valid_https_url("https://d3fo0g5hm7lbuv.cloudfront.net/slack.gpg?Expires=1&Signature=abc"),
+        "https query strings may contain &");
   check(!valid_https_url("http://example.com/a.deb"), "http rejected");
   check(!valid_https_url("https://user:pw@example.com/a.deb"), "userinfo rejected");
   check(!valid_https_url("https://example.com/a deb"), "space rejected");
@@ -74,8 +76,30 @@ int main() {
   check(deb822.find("Types: deb\n") != std::string::npos, "deb822 type");
   check(deb822.find("apt-key") == std::string::npos && deb822.find("trusted") == std::string::npos,
         "deb822 is not apt-key and not trusted=yes");
+  check(deb822.find("Components: main\n") != std::string::npos, "deb822 keeps components");
   repo.suites = "noble\nURIs: http://evil";
   check(deb822_sources(repo).empty(), "newline in a suite is rejected");
+
+  Repo flat;
+  flat.uris = "https://download.sublimetext.com/";
+  flat.suites = "apt/stable/";
+  flat.architectures = "amd64";
+  flat.signed_by = "/usr/share/keyrings/sublime-text-archive-keyring.asc";
+  check(repo_is_flat(flat), "sublime suite is a flat repository");
+  const std::string flat_deb822 = deb822_sources(flat);
+  check(flat_deb822.find("Suites: apt/stable/\n") != std::string::npos, "flat deb822 suite");
+  check(flat_deb822.find("Components:") == std::string::npos, "flat deb822 omits Components");
+  check(flat_deb822.find("Signed-By: /usr/share/keyrings/sublime-text-archive-keyring.asc") !=
+            std::string::npos,
+        "flat deb822 signed-by");
+  Repo missing_component = repo;
+  missing_component.suites = "stable";
+  missing_component.components.clear();
+  missing_component.architectures = "amd64";
+  missing_component.signed_by = "/usr/share/keyrings/ladybird-archive-keyring.asc";
+  missing_component.uris = "https://apt.ladybird.org/";
+  check(!repo_is_flat(missing_component), "empty components without a trailing slash is not flat");
+  check(deb822_sources(missing_component).empty(), "empty components rejected unless the repo is flat");
 
   const auto htop = parse_removed_packages(kHtopSim);
   check(htop.size() == 1 && htop[0] == "htop", "htop simulation ignores autoremove suggestions");
@@ -270,6 +294,22 @@ int main() {
         "http steam url refused");
   check(!url_host_allowed("https://notsteampowered.com/steam.deb", {"steampowered.com"}),
         "lookalike host refused");
+  const auto slack_hosts =
+      vendor_key_download_hosts("https://packagecloud.io/slacktechnologies/slack/gpgkey");
+  check(url_host_allowed("https://packagecloud.io/slacktechnologies/slack/gpgkey", slack_hosts),
+        "slack key host allowed");
+  check(url_host_allowed(
+            "https://d3fo0g5hm7lbuv.cloudfront.net/925/1150/gpg/slack.pub.gpg?Expires=1&Signature=abc",
+            slack_hosts),
+        "slack packagecloud redirect to cloudfront allowed");
+  check(!url_host_allowed("https://evil.example/slack.gpg", slack_hosts),
+        "slack key redirect to another site refused");
+  const auto chrome_hosts =
+      vendor_key_download_hosts("https://dl.google.com/linux/linux_signing_key.pub");
+  check(url_host_allowed("https://dl.google.com/linux/linux_signing_key.pub", chrome_hosts),
+        "chrome key host allowed");
+  check(!url_host_allowed("https://d3fo0g5hm7lbuv.cloudfront.net/chrome.pub", chrome_hosts),
+        "chrome key stays on Google's host");
   std::string deb_error;
   check(deb_control_ok("steam-launcher", "Valve Corporation <linux@steampowered.com>", "amd64",
                        {"steam-launcher"}, "Valve", &deb_error),

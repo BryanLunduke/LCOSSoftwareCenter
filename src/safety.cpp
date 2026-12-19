@@ -61,7 +61,8 @@ bool valid_https_url(const std::string& url) {
   if (url.rfind("https://", 0) != 0 || url.size() < 12 || url.size() > 512) {
     return false;
   }
-  if (url.find_first_of(" \t\r\n'\"`$|;&<>\\") != std::string::npos) {
+  // '&' is allowed so signed CDN redirects (Slack/packagecloud) can be followed.
+  if (url.find_first_of(" \t\r\n'\"`$|;<>\\") != std::string::npos) {
     return false;
   }
   const std::string rest = url.substr(8);
@@ -131,6 +132,10 @@ bool valid_cache_deb_path(const std::string& path, const std::string& app_id) {
   return valid_app_id(app_id) && path == cache_deb_path(app_id);
 }
 
+bool repo_is_flat(const Repo& repo) {
+  return !repo.suites.empty() && repo.suites.back() == '/' && repo.components.empty();
+}
+
 std::string deb822_sources(const Repo& repo) {
   if (!valid_https_url(repo.uris) || !valid_keyring_path(repo.signed_by)) {
     return {};
@@ -148,14 +153,20 @@ std::string deb822_sources(const Repo& repo) {
     }
     return true;
   };
-  if (!field_ok(repo.suites) || !field_ok(repo.components) || !field_ok(repo.architectures)) {
+  const bool flat = repo_is_flat(repo);
+  if (!field_ok(repo.suites) || !field_ok(repo.architectures)) {
+    return {};
+  }
+  if (!flat && !field_ok(repo.components)) {
     return {};
   }
   std::string out;
   out += "Types: deb\n";
   out += "URIs: " + repo.uris + "\n";
   out += "Suites: " + repo.suites + "\n";
-  out += "Components: " + repo.components + "\n";
+  if (!flat) {
+    out += "Components: " + repo.components + "\n";
+  }
   out += "Architectures: " + repo.architectures + "\n";
   out += "Signed-By: " + repo.signed_by + "\n";
   return out;
@@ -701,6 +712,24 @@ bool host_is_or_subdomain(const std::string& host, const std::string& parent) {
   }
   const size_t at = host.size() - parent.size();
   return host[at - 1] == '.' && host.compare(at, parent.size(), parent) == 0;
+}
+
+std::vector<std::string> vendor_key_download_hosts(const std::string& key_url) {
+  std::vector<std::string> hosts;
+  const std::string host = host_of(key_url);
+  if (host.empty()) {
+    return hosts;
+  }
+  hosts.push_back(host);
+  std::string lower = host;
+  for (char& c : lower) {
+    c = static_cast<char>(std::tolower(static_cast<unsigned char>(c)));
+  }
+  // packagecloud.io (Slack) redirects signing keys to CloudFront.
+  if (lower == "packagecloud.io" || host_is_or_subdomain(lower, "packagecloud.io")) {
+    hosts.push_back("cloudfront.net");
+  }
+  return hosts;
 }
 
 bool url_host_allowed(const std::string& url, const std::vector<std::string>& parents) {
