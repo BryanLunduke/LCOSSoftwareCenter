@@ -16,6 +16,8 @@
 
 #include <glibmm/main.h>
 #include <glibmm/markup.h>
+#include <gdkmm/rectangle.h>
+#include <gdkmm/screen.h>
 #include <gtkmm/aboutdialog.h>
 #include <gtkmm/button.h>
 #include <gtkmm/checkbutton.h>
@@ -104,13 +106,44 @@ std::string cache_key_for(const std::string& key) {
   return is_search_key(key) ? "search" : key;
 }
 
+// Preferred Software Center size on a screen with room for it.
+constexpr int kDefaultWidth = 1180;
+constexpr int kDefaultHeight = 740;
+// Title bar and borders the window manager adds around the window. The work
+// area has to hold them too, or the bottom of the window ends up below the
+// screen edge at 1366x768 under the 26px top panel (LCOS#188). 34 covers the
+// xfwm4 Default theme (29 + 5) and the LCOS Clearlooks themes (24 + 4), and
+// still leaves the full 740 on a 1280x800 screen with the panel (774 - 34).
+constexpr int kFrameAllowanceWidth = 10;
+constexpr int kFrameAllowanceHeight = 34;
+
+// Starting size: the preferred size, shrunk to fit the primary monitor's
+// usable work area minus the window frame. Never grows past the preferred
+// size, and never goes below a floor so a bogus work area cannot collapse it.
+void fit_default_size(Gtk::Window& window) {
+  int width = kDefaultWidth;
+  int height = kDefaultHeight;
+  auto screen = window.get_screen();
+  if (!screen) {
+    screen = Gdk::Screen::get_default();
+  }
+  if (screen) {
+    const Gdk::Rectangle work = screen->get_monitor_workarea(screen->get_primary_monitor());
+    if (work.get_width() > 0 && work.get_height() > 0) {
+      width = std::min(width, std::max(480, work.get_width() - kFrameAllowanceWidth));
+      height = std::min(height, std::max(360, work.get_height() - kFrameAllowanceHeight));
+    }
+  }
+  window.set_default_size(width, height);
+}
+
 }  // namespace
 
 MainWindow::MainWindow(Catalog* catalog, InstalledIndex* state)
     : catalog_(catalog), state_(state) {
   set_title("LCOS Software Center");
   set_icon_name("org.lunduke.LcosSoftwareCenter");
-  set_default_size(1180, 740);
+  fit_default_size(*this);
   add(root_);
   root_.pack_start(*build_menu(), false, false);
   root_.pack_start(*build_toolbar(), false, false);

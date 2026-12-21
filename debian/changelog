@@ -1,3 +1,12 @@
+lcos-software-center (1.1.0-11) unstable; urgency=medium
+
+  * Open at a size that fits the screen. The 1180x740 starting size is
+    shrunk to the monitor's usable work area minus the window frame, so the
+    bottom of the window is no longer cut off at 1366x768 under the top
+    panel (LCOS#188). Larger screens keep 1180x740.
+
+ -- Lunduke Journal <bryan@lunduke.com>  Mon, 21 Dec 2026 17:30:00 +0000
+
 lcos-software-center (1.1.0-10) unstable; urgency=medium
 
   * Tile hover Install opens the confirmation dialog, and Open launches the
