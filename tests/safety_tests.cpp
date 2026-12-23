@@ -328,6 +328,23 @@ int main() {
   check(!valid_preferences_path("/etc/apt/preferences.d/ladybird.pref"), "unscoped pin path rejected");
   check(valid_apt_list_path("/etc/apt/sources.list.d/steam-stable.list"), "steam list path");
 
+  const std::string spotify_key(
+      "\x99\x02\x0d\x04i \x16\xfb\x01\x10\x00\xa9\x84\xb4\x62\x12"
+      "\xed\x48\x2d\x67\x8a\x7f\x9a\xc1\xa2\x77\x46\x25\x6a\xf9\xdb\x10\xd9<\x27",
+      34);
+  check(looks_like_key_bytes(spotify_key), "spotify binary key with '<' is accepted");
+  check(looks_like_key_bytes("-----BEGIN PGP PUBLIC KEY BLOCK-----\n\nmQINBG...\n"),
+        "armored key is accepted");
+  check(!looks_like_key_bytes("<html><body>Not Found</body></html>"), "html error page rejected");
+  check(!looks_like_key_bytes("Not Found\n"), "plain error page rejected");
+  check(!looks_like_key_bytes("short"), "short file rejected");
+
+  CaptureOptions cancel_opt;
+  cancel_opt.timeout_sec = 5;
+  cancel_opt.should_stop = [] { return true; };
+  const CommandOutput cancelled = capture_command({"/bin/sleep", "8"}, cancel_opt);
+  check(cancelled.spawn_error == "Cancelled.", "capture_command stops when cancel is requested");
+
   const char* kInRelease =
       "SHA256:\n"
       " ed846bba87d7b831aa648dc6a92c759bba60551d940b1397c7d4cf60c261da57 2657 "

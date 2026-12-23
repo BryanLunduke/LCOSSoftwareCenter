@@ -73,6 +73,21 @@ int main() {
   const App* xfterm = catalog.find("xfce4-terminal");
   check(xfterm != nullptr && xfterm->category == "system" && is_protected(*xfterm),
         "xfce terminal stays protected in system tools");
+  bool saw_thunar = false;
+  for (const App* app : catalog.in_category("system")) {
+    if (app->id == "thunar") {
+      saw_thunar = true;
+    }
+  }
+  check(saw_thunar, "protected thunar stays in system tools");
+  bool search_thunar = false;
+  for (const App* app : catalog.search("thunar")) {
+    if (app->id == "thunar") {
+      search_thunar = true;
+    }
+  }
+  check(search_thunar, "search finds protected thunar");
+  check(!plan_remove(*catalog.find("thunar"), catalog).allowed, "thunar still cannot be removed");
   const App* lterm = catalog.find("lunduke-terminal");
   check(lterm != nullptr && lterm->category == "system" && lterm->source == SourceType::Lcos &&
             !is_protected(*lterm),
@@ -233,6 +248,28 @@ int main() {
   const App* gimp = catalog.find("gimp");
   check(gimp != nullptr && plan_remove(*gimp, catalog).allowed, "gimp removable");
   check(format_size_kb(20091) == "20 MB", "size formatting");
+
+  {
+    const std::string bad = "/tmp/lcos-sc-bad-catalog.ini";
+    FILE* out = std::fopen(bad.c_str(), "w");
+    check(out != nullptr, "write hostile catalog");
+    if (out != nullptr) {
+      std::fputs("[Catalog]\nCategories=internet\n[Category internet]\nName=Internet\n"
+                 "[App Foo/Bar]\nName=Foo\nPackages=foo\nSource=devuan\nCategory=internet\n",
+                 out);
+      std::fclose(out);
+    }
+    Catalog hostile;
+    std::string hostile_error;
+    check(!hostile.load(bad, &hostile_error), "catalog rejects an invalid app id");
+    out = std::fopen(bad.c_str(), "w");
+    if (out != nullptr) {
+      std::fputs("[Catalog]\nCategories=internet\n", out);
+      std::fclose(out);
+    }
+    check(!hostile.load(bad, &hostile_error), "empty catalog is rejected");
+    std::remove(bad.c_str());
+  }
 
   if (failures == 0) {
     std::printf("catalog tests: ok (%d user apps)\n", user_apps);

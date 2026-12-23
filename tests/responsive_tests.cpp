@@ -55,17 +55,23 @@ int main() {
   const std::string status = root + "/status";
   check(::mkdir(lists.c_str(), 0755) == 0, "lists dir");
   check(write_file(status, "Package: demo\n"), "status file");
-  check(!apt_lists_are_fresh(3600, lists, 1'700'000'000), "empty lists are not fresh");
+  const std::string stamp = root + "/lists-updated";
+  check(!apt_lists_are_fresh(3600, lists, 1'700'000'000, stamp), "empty lists are not fresh");
 
   const std::string index = lists + "/example_Packages";
   check(write_file(index, "Package: demo\n"), "lists file");
   const time_t now = 1'700'000'000;
-  check(set_mtime(index, now - 120), "fresh mtime");
-  check(set_mtime(lists, now - 120), "fresh dir mtime");
-  check(apt_lists_are_fresh(3600, lists, now), "lists updated two minutes ago are fresh");
-  check(set_mtime(index, now - 7200), "stale mtime");
-  check(set_mtime(lists, now - 7200), "stale dir mtime");
-  check(!apt_lists_are_fresh(3600, lists, now), "lists older than an hour are stale");
+  check(set_mtime(index, now - 120), "fresh list mtime");
+  check(!apt_lists_are_fresh(3600, lists, now, stamp), "lists without a success stamp are not fresh");
+  check(write_file(stamp, "ok\n"), "stamp file");
+  check(set_mtime(stamp, now - 120), "fresh stamp");
+  check(apt_lists_are_fresh(3600, lists, now, stamp), "a recent success stamp is fresh");
+  check(set_mtime(index, now - 10), "one newer list file");
+  check(set_mtime(stamp, now - 7200), "stale stamp");
+  check(!apt_lists_are_fresh(3600, lists, now, stamp),
+        "a newer list file does not hide a stale success stamp");
+  check(set_mtime(stamp, now - 7200), "stale stamp again");
+  check(!apt_lists_are_fresh(3600, lists, now, stamp), "lists older than an hour are stale");
 
   AptResultCache cache;
   cache.set_paths(lists, status);
@@ -154,6 +160,7 @@ int main() {
         "helper RATE line");
 
   ::unlink(index.c_str());
+  ::unlink(stamp.c_str());
   ::unlink(status.c_str());
   ::rmdir(lists.c_str());
   ::rmdir(root.c_str());

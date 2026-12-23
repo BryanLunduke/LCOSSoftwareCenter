@@ -395,7 +395,7 @@ ScreenshotGallery::ScreenshotGallery(const std::string& app_name, const std::vec
   next_->set_tooltip_text("Next screenshot");
   auto* click = Gtk::manage(new Gtk::EventBox());
   click->set_tooltip_text("Click to enlarge");
-  hero_ = make_image(paths_.front(), 480, 280);
+  hero_ = make_image(paths_.front(), 320, 200);
   click->add(*hero_);
   click->signal_button_press_event().connect([this](GdkEventButton* event) {
     if (event != nullptr && event->button == 1) {
@@ -415,7 +415,7 @@ ScreenshotGallery::ScreenshotGallery(const std::string& app_name, const std::vec
     auto* thumb_btn = Gtk::manage(new Gtk::Button());
     thumb_btn->set_relief(Gtk::RELIEF_NONE);
     thumb_btn->get_style_context()->add_class("sc-shot-thumb");
-    thumb_btn->add(*make_image(paths_[static_cast<size_t>(i)], 96, 60));
+    thumb_btn->add(*make_image(paths_[static_cast<size_t>(i)], 72, 46));
     thumb_btn->signal_clicked().connect([this, i] { show_index(i); });
     thumbs_->pack_start(*thumb_btn, false, false);
   }
@@ -430,17 +430,53 @@ ScreenshotGallery::ScreenshotGallery(const std::string& app_name, const std::vec
   show_index(0);
 }
 
+void ScreenshotGallery::fit_hero() {
+  if (hero_ == nullptr || paths_.empty()) {
+    return;
+  }
+  int width = get_allocated_width();
+  if (width <= 0) {
+    width = hero_width_;
+  }
+  int arrows = 0;
+  if (prev_ != nullptr && prev_->get_visible()) {
+    arrows += prev_->get_allocated_width() + 6;
+  }
+  if (next_ != nullptr && next_->get_visible()) {
+    arrows += next_->get_allocated_width() + 6;
+  }
+  int target = width - arrows - 8;
+  if (target < 160) {
+    target = 160;
+  }
+  if (target > 480) {
+    target = 480;
+  }
+  if (target == hero_width_ && hero_->get_pixbuf()) {
+    return;
+  }
+  hero_width_ = target;
+  const int height = std::max(90, target * 280 / 480);
+  try {
+    auto pix = Gdk::Pixbuf::create_from_file(paths_[static_cast<size_t>(index_)], hero_width_, height, true);
+    hero_->set(pix);
+  } catch (const Glib::Error&) {
+  }
+}
+
+void ScreenshotGallery::on_size_allocate(Gtk::Allocation& allocation) {
+  Gtk::Box::on_size_allocate(allocation);
+  fit_hero();
+}
+
 void ScreenshotGallery::show_index(int index) {
   if (paths_.empty()) {
     return;
   }
   const int n = static_cast<int>(paths_.size());
   index_ = (index % n + n) % n;
-  try {
-    auto pix = Gdk::Pixbuf::create_from_file(paths_[static_cast<size_t>(index_)], 480, 280, true);
-    hero_->set(pix);
-  } catch (const Glib::Error&) {
-  }
+  hero_width_ = 0;
+  fit_hero();
   const bool many = n > 1;
   prev_->set_no_show_all(!many);
   next_->set_no_show_all(!many);

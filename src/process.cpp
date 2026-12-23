@@ -177,9 +177,15 @@ CommandOutput capture_command(const std::vector<std::string>& argv, CaptureOptio
   bool err_open = true;
   bool reaped = false;
   bool killed = false;
+  bool cancel_sent = false;
   int status = 0;
   const auto started = std::chrono::steady_clock::now();
   while (out_open || err_open || !reaped) {
+    if (!killed && !cancel_sent && options.should_stop && options.should_stop()) {
+      ::kill(pid, SIGTERM);
+      cancel_sent = true;
+      result.spawn_error = "Cancelled.";
+    }
     if (!killed && options.timeout_sec > 0) {
       const auto elapsed = std::chrono::duration_cast<std::chrono::seconds>(
                                std::chrono::steady_clock::now() - started)

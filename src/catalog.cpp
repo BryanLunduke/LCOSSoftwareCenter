@@ -2,6 +2,8 @@
 
 #include "catalog.hpp"
 
+#include "safety.hpp"
+
 #include <glib.h>
 
 #include <algorithm>
@@ -170,7 +172,21 @@ bool Catalog::load(const std::string& path, std::string* error) {
     app.removable = get_bool(kf, g, "Removable", true);
     app.experimental = get_bool(kf, g, "Experimental", false);
     if (!parse_source(get(kf, g, "Source"), &app.source) || app.name.empty() ||
-        app.packages.empty()) {
+        app.packages.empty() || !valid_app_id(app.id)) {
+      if (error != nullptr) {
+        *error = "invalid entry [" + group + "]";
+      }
+      ok = false;
+      break;
+    }
+    bool packages_valid = true;
+    for (const auto& pkg : app.packages) {
+      if (!valid_package_name(pkg)) {
+        packages_valid = false;
+        break;
+      }
+    }
+    if (!packages_valid || category(app.category) == nullptr) {
       if (error != nullptr) {
         *error = "invalid entry [" + group + "]";
       }
@@ -181,6 +197,12 @@ bool Catalog::load(const std::string& path, std::string* error) {
   }
   g_strfreev(groups);
   g_key_file_free(kf);
+  if (ok && (apps_.empty() || categories_.empty())) {
+    if (error != nullptr) {
+      *error = "the software catalog is empty";
+    }
+    return false;
+  }
   return ok;
 }
 
@@ -214,7 +236,7 @@ const Repo* Catalog::repo(const std::string& id) const {
 std::vector<const App*> Catalog::in_category(const std::string& id) const {
   std::vector<const App*> out;
   for (const auto& app : apps_) {
-    if (app.category == id && app.removable) {
+    if (app.category == id) {
       out.push_back(&app);
     }
   }
@@ -231,9 +253,6 @@ std::vector<const App*> Catalog::search(const std::string& text) const {
     return out;
   }
   for (const auto& app : apps_) {
-    if (!app.removable) {
-      continue;
-    }
     const std::string hay = lower(app.name + " " + app.summary + " " + join(app.packages, " "));
     if (hay.find(needle) != std::string::npos) {
       out.push_back(&app);

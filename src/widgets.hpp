@@ -71,14 +71,19 @@ class ScreenshotGallery : public Gtk::Box {
  public:
   ScreenshotGallery(const std::string& app_name, const std::vector<std::string>& paths);
 
+ protected:
+  void on_size_allocate(Gtk::Allocation& allocation) override;
+
  private:
   void show_index(int index);
   void open_lightbox();
+  void fit_hero();
   Gtk::Image* make_image(const std::string& path, int width, int height);
 
   std::string app_name_;
   std::vector<std::string> paths_;
   int index_ = 0;
+  int hero_width_ = 480;
   Gtk::Image* hero_ = nullptr;
   Gtk::Box* thumbs_ = nullptr;
   Gtk::Button* prev_ = nullptr;

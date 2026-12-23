@@ -78,12 +78,40 @@ class AdaptiveBox : public Gtk::Box {
   }
 
  protected:
+  void get_preferred_width_vfunc(int& minimum_width, int& natural_width) const override {
+    // Report the stacked width as the minimum so a wide horizontal row cannot
+    // keep the window from shrinking to 800 px. The natural width stays the
+    // side-by-side size used on a large window.
+    minimum_width = 0;
+    natural_width = 0;
+    int visible = 0;
+    for (const Gtk::Widget* child : get_children()) {
+      if (child == nullptr || !child->get_visible()) {
+        continue;
+      }
+      int child_min = 0;
+      int child_nat = 0;
+      child->get_preferred_width(child_min, child_nat);
+      minimum_width = std::max(minimum_width, child_min);
+      natural_width += child_nat;
+      ++visible;
+    }
+    if (visible > 1) {
+      natural_width += get_spacing() * (visible - 1);
+    }
+  }
+
   void on_size_allocate(Gtk::Allocation& allocation) override {
-    const bool narrow = allocation.get_width() > 0 && allocation.get_width() < threshold_;
+    const int width = allocation.get_width();
+    const bool narrow = width > 0 && width < threshold_;
     const auto orient = narrow ? Gtk::ORIENTATION_VERTICAL : Gtk::ORIENTATION_HORIZONTAL;
     if (get_orientation() != orient) {
       set_orientation(orient);
       set_spacing(narrow ? 12 : 18);
+      // Orientation changes during allocation leave the parent with the old
+      // height, which paints the Install button over the gallery. Ask for a
+      // fresh layout on the next cycle.
+      Glib::signal_idle().connect_once([this] { queue_resize(); });
     }
     Gtk::Box::on_size_allocate(allocation);
   }
@@ -151,7 +179,7 @@ MainWindow::MainWindow(Catalog* catalog, InstalledIndex* state)
   auto* split = Gtk::manage(new Gtk::Box(Gtk::ORIENTATION_HORIZONTAL, 0));
   split->pack_start(*build_sidebar(), false, false);
   split->pack_start(*Gtk::manage(new Gtk::Separator(Gtk::ORIENTATION_VERTICAL)), false, false);
-  content_.set_policy(Gtk::POLICY_AUTOMATIC, Gtk::POLICY_AUTOMATIC);
+  content_.set_policy(Gtk::POLICY_NEVER, Gtk::POLICY_AUTOMATIC);
   content_.set_propagate_natural_width(false);
   content_.set_min_content_width(160);
   content_.set_min_content_height(80);
@@ -195,17 +223,24 @@ MainWindow::~MainWindow() {
   pages_.clear();
 }
 
-bool MainWindow::on_delete_event(GdkEventAny* event) {
+bool MainWindow::allow_close() {
   if (busy_ && busy_->running && !busy_->can_cancel) {
     Gtk::MessageDialog dialog(*this, "A package change is still running", false, Gtk::MESSAGE_INFO,
                               Gtk::BUTTONS_OK, true);
     dialog.set_secondary_text(
         "Packages are being unpacked, so this window can't close until that finishes.");
     dialog.run();
-    return true;
+    return false;
   }
   if (busy_ && busy_->running && busy_->client) {
     busy_->client->cancel();
+  }
+  return true;
+}
+
+bool MainWindow::on_delete_event(GdkEventAny* event) {
+  if (!allow_close()) {
+    return true;
   }
   return Gtk::ApplicationWindow::on_delete_event(event);
 }
@@ -321,7 +356,11 @@ Gtk::MenuBar* MainWindow::build_menu() {
   auto* file = add_menu("_File");
   add_item(file, "_Refresh", [this] { start_list_refresh(); });
   file->append(*Gtk::manage(new Gtk::SeparatorMenuItem()));
-  add_item(file, "_Quit", [this] { hide(); });
+  add_item(file, "_Quit", [this] {
+    if (allow_close()) {
+      hide();
+    }
+  });
   auto* edit = add_menu("_Edit");
   add_item(edit, "_Find…", [this] { search_->grab_focus(); });
   auto* view = add_menu("_View");
@@ -482,7 +521,7 @@ void MainWindow::apply_search_typed() {
 Gtk::Widget* MainWindow::build_sidebar() {
   auto* scroller = Gtk::manage(new Gtk::ScrolledWindow());
   scroller->set_policy(Gtk::POLICY_NEVER, Gtk::POLICY_AUTOMATIC);
-  scroller->set_size_request(212, -1);
+  scroller->set_size_request(160, -1);
   sidebar_list_ = Gtk::manage(new Gtk::ListBox());
   sidebar_list_->get_style_context()->add_class("sc-sidebar");
   sidebar_list_->set_selection_mode(Gtk::SELECTION_SINGLE);
@@ -579,6 +618,7 @@ void MainWindow::show_page(Gtk::Widget* frame) {
     content_.add(*frame);
   }
   content_.get_vadjustment()->set_value(0);
+  content_.get_hadjustment()->set_value(0);
   content_.show_all();
   // show_all() would otherwise reveal gallery arrows that hid themselves.
   std::function<void(Gtk::Widget*)> rehide = [&](Gtk::Widget* widget) {
@@ -721,7 +761,8 @@ void MainWindow::update_status() {
       ++installed;
     }
   }
-  std::string text = std::to_string(available) + " programs in the LCOS catalog  ·  " +
+  std::string text = std::to_string(available) +
+                     (available == 1 ? " program in the LCOS catalog  ·  " : " programs in the LCOS catalog  ·  ") +
                      std::to_string(installed) + " installed";
   if (!active_tx_.empty()) {
     const App* app = catalog_->find(active_tx_);
@@ -971,7 +1012,7 @@ Gtk::Widget* MainWindow::build_tile(const App& app, const std::string& page_key)
   foot->set_margin_top(4);
   box->pack_start(*foot, false, false);
   button->add(*box);
-  button->set_size_request(196, 182);
+  button->set_size_request(168, 182);
   const std::string id = app.id;
   auto ignore_tile_click = std::make_shared<bool>(false);
   button->signal_clicked().connect([this, id, ignore_tile_click] {
@@ -995,13 +1036,23 @@ Gtk::Widget* MainWindow::build_tile(const App& app, const std::string& page_key)
     quick->show();
     return false;
   };
-  auto hide_quick = [quick](GdkEventCrossing* event) {
+  auto hide_quick = [quick, overlay](GdkEventCrossing* event) {
     if (event != nullptr && event->detail == GDK_NOTIFY_INFERIOR) {
       return false;
     }
-    if (!quick->has_focus()) {
-      quick->hide();
+    if (quick->has_focus()) {
+      return false;
     }
+    // The Install chip sits on the overlay, not inside the tile button.
+    // Moving onto it must not hide it before the click is delivered.
+    int px = 0;
+    int py = 0;
+    overlay->get_pointer(px, py);
+    const Gtk::Allocation alloc = overlay->get_allocation();
+    if (px >= 0 && py >= 0 && px < alloc.get_width() && py < alloc.get_height()) {
+      return false;
+    }
+    quick->hide();
     return false;
   };
   overlay->signal_enter_notify_event().connect(show_quick);
@@ -1030,14 +1081,10 @@ Gtk::Widget* MainWindow::build_tile(const App& app, const std::string& page_key)
     return false;
   });
   overlay->set_overlay_pass_through(*quick, false);
-  quick->signal_button_press_event().connect([ignore_tile_click](GdkEventButton*) {
-    *ignore_tile_click = true;
-    return false;
-  });
-  quick->signal_clicked().connect([this, id, quick, ignore_tile_click] {
+  auto activate_quick = [this, id, quick, ignore_tile_click] {
     *ignore_tile_click = true;
     const App* current = catalog_->find(id);
-    if (current == nullptr) {
+    if (current == nullptr || is_protected(*current)) {
       return;
     }
     if (state_->installed(id)) {
@@ -1049,7 +1096,28 @@ Gtk::Widget* MainWindow::build_tile(const App& app, const std::string& page_key)
     if (!queue_.contains(id) && active_tx_ != id) {
       quick->set_sensitive(true);
     }
+  };
+  overlay->add_events(Gdk::BUTTON_PRESS_MASK);
+  overlay->signal_button_press_event().connect(
+      [quick, activate_quick](GdkEventButton* event) {
+        if (event == nullptr || event->button != 1 || !quick->get_visible()) {
+          return false;
+        }
+        const Gtk::Allocation alloc = quick->get_allocation();
+        if (event->x >= alloc.get_x() && event->y >= alloc.get_y() &&
+            event->x < alloc.get_x() + alloc.get_width() &&
+            event->y < alloc.get_y() + alloc.get_height()) {
+          activate_quick();
+          return true;
+        }
+        return false;
+      });
+  quick->signal_button_press_event().connect([ignore_tile_click, quick](GdkEventButton*) {
+    *ignore_tile_click = true;
+    quick->show();
+    return false;
   });
+  quick->signal_clicked().connect([activate_quick] { activate_quick(); });
 
   TileBits bits;
   bits.app_id = app.id;
@@ -1297,7 +1365,7 @@ Gtk::Widget* MainWindow::build_category(const std::string& id) {
   const auto apps = catalog_->in_category(id);
   page->pack_start(*build_page_header(cat->icon, cat->name,
                                       cat->blurb + "  " + std::to_string(apps.size()) +
-                                          " programs."),
+                                          (apps.size() == 1 ? " program." : " programs.")),
                    false, false);
   page->pack_start(*section_title("All " + cat->name + " Software"), false, false);
   page->pack_start(*build_grid(apps, page_key), false, false);
@@ -1330,9 +1398,7 @@ Gtk::Widget* MainWindow::build_search() {
   page->pack_start(*search_bits_.matches_title, false, false);
   std::vector<const App*> all;
   for (const auto& app : catalog_->apps()) {
-    if (app.removable) {
-      all.push_back(&app);
-    }
+    all.push_back(&app);
   }
   auto* flow = Gtk::manage(new Gtk::FlowBox());
   flow->set_selection_mode(Gtk::SELECTION_NONE);
@@ -1373,7 +1439,8 @@ void MainWindow::apply_search_filter(const std::string& text) {
   }
   if (search_bits_.subtitle != nullptr) {
     search_bits_.subtitle->set_text(apps.empty() ? "No matches for “" + text + "”"
-                                                 : std::to_string(apps.size()) + " programs match “" +
+                                                 : std::to_string(apps.size()) +
+                                                       (apps.size() == 1 ? " program matches “" : " programs match “") +
                                                        text + "”");
   }
   if (search_bits_.empty != nullptr) {
@@ -1456,7 +1523,7 @@ Gtk::Widget* MainWindow::build_detail(const std::string& id) {
   size_row->pack_start(*bits.size_line, false, false);
   action->pack_start(*size_row, false, false);
   bits.action = action;
-  auto* head = Gtk::manage(new AdaptiveBox(560));
+  auto* head = Gtk::manage(new AdaptiveBox(920));
   head->pack_start(*text, true, true);
   head->pack_start(*action, false, false);
   card->pack_start(*head, true, true);
@@ -1474,7 +1541,7 @@ Gtk::Widget* MainWindow::build_detail(const std::string& id) {
     page->pack_start(*note, false, false);
   }
 
-  auto* body = Gtk::manage(new AdaptiveBox(760));
+  auto* body = Gtk::manage(new AdaptiveBox(980));
   body->set_margin_top(18);
   auto* shot_col = Gtk::manage(new Gtk::Box(Gtk::ORIENTATION_VERTICAL, 0));
   auto* shot_frame = Gtk::manage(new Gtk::Frame());
@@ -1500,7 +1567,7 @@ Gtk::Widget* MainWindow::build_detail(const std::string& id) {
   auto* info = Gtk::manage(new Gtk::Box(Gtk::ORIENTATION_VERTICAL, 0));
   info->get_style_context()->add_class("sc-card");
   info->set_hexpand(true);
-  info->set_size_request(240, -1);
+  info->set_size_request(180, -1);
   info->set_valign(Gtk::ALIGN_START);
   info->pack_start(*label("<b>Details</b>"), false, false);
   auto* grid = Gtk::manage(new Gtk::Grid());
@@ -1720,7 +1787,8 @@ Gtk::Widget* MainWindow::build_installed() {
     return g_ascii_strcasecmp(a->name.c_str(), b->name.c_str()) < 0;
   });
   page->pack_start(*build_page_header("emblem-default", "Installed Software",
-                                      std::to_string(mine.size()) + " programs  ·  " +
+                                      std::to_string(mine.size()) +
+                                          (mine.size() == 1 ? " program  ·  " : " programs  ·  ") +
                                           format_size_kb(total) +
                                           " on disk. Removing a program keeps your files."),
                    false, false);
@@ -1729,26 +1797,31 @@ Gtk::Widget* MainWindow::build_installed() {
     list->set_selection_mode(Gtk::SELECTION_NONE);
     list->get_style_context()->add_class("sc-list");
     for (const App* app : apps) {
-      auto* row = Gtk::manage(new Gtk::Box(Gtk::ORIENTATION_HORIZONTAL, 14));
+      auto* row = Gtk::manage(new AdaptiveBox(620));
       row->set_margin_start(12);
       row->set_margin_end(12);
       row->set_margin_top(8);
       row->set_margin_bottom(8);
-      row->pack_start(*make_app_icon(*app, 40), false, false);
+      auto* ident = Gtk::manage(new Gtk::Box(Gtk::ORIENTATION_HORIZONTAL, 14));
+      ident->pack_start(*make_app_icon(*app, 40), false, false);
       auto* text = Gtk::manage(new Gtk::Box(Gtk::ORIENTATION_VERTICAL, 1));
       text->set_valign(Gtk::ALIGN_CENTER);
-      text->pack_start(*label("<b>" + esc(app->name) + "</b>"), false, false);
+      auto* name = label("<b>" + esc(app->name) + "</b>");
+      name->set_ellipsize(Pango::ELLIPSIZE_END);
+      text->pack_start(*name, false, false);
       auto* s = label("<small>" + esc(app->summary) + "</small>", "dim-label");
       s->set_ellipsize(Pango::ELLIPSIZE_END);
       text->pack_start(*s, false, false);
-      row->pack_start(*text, true, true);
+      ident->pack_start(*text, true, true);
+      row->pack_start(*ident, true, true);
+      auto* meta = Gtk::manage(new Gtk::Box(Gtk::ORIENTATION_HORIZONTAL, 10));
       auto* src = label("<small>" + esc(source_short(*app)) + "</small>", "dim-label", 1.0f);
-      src->set_size_request(150, -1);
-      row->pack_start(*src, false, false);
+      src->set_ellipsize(Pango::ELLIPSIZE_END);
+      src->set_max_width_chars(18);
+      meta->pack_start(*src, false, false);
       const long row_kb = state_->disk_kb(*app) > 0 ? state_->disk_kb(*app) : app->installed_kb;
       auto* size = label("<small>" + esc(format_size_kb(row_kb)) + "</small>", "dim-label", 1.0f);
-      size->set_size_request(70, -1);
-      row->pack_start(*size, false, false);
+      meta->pack_start(*size, false, false);
       if (is_protected(*app)) {
         auto* lock = Gtk::manage(new Gtk::Box(Gtk::ORIENTATION_HORIZONTAL, 6));
         lock->set_size_request(118, -1);
@@ -1756,7 +1829,7 @@ Gtk::Widget* MainWindow::build_installed() {
         lock->pack_start(*icon("changes-prevent", 16), false, false);
         lock->pack_start(*label("<small>Protected</small>", "dim-label"), false, false);
         lock->set_tooltip_text(app->note);
-        row->pack_start(*lock, false, false);
+        meta->pack_start(*lock, false, false);
       } else {
         auto* actions = Gtk::manage(new Gtk::Box(Gtk::ORIENTATION_HORIZONTAL, 6));
         const std::string id = app->id;
@@ -1783,8 +1856,9 @@ Gtk::Widget* MainWindow::build_installed() {
           }
         });
         actions->pack_start(*button, false, false);
-        row->pack_start(*actions, false, false);
+        meta->pack_start(*actions, false, false);
       }
+      row->pack_start(*meta, false, false);
       auto* lrow = Gtk::manage(new Gtk::ListBoxRow());
       lrow->add(*row);
       lrow->set_can_focus(true);
@@ -1901,14 +1975,15 @@ void MainWindow::start_list_refresh() {
     }
     tx->running = false;
     tx->pulse.disconnect();
-    bar->set_fraction(1);
     close->set_sensitive(true);
     if (code == 0) {
+      bar->set_fraction(1);
       title->set_markup("<span size='x-large' weight='bold'>Package lists are up to date</span>");
       bar->set_text("Done");
       apt_result_cache().clear();
       return;
     }
+    bar->set_fraction(0);
     title->set_markup("<span size='x-large' weight='bold'>Could not refresh the package lists</span>");
     bar->set_text(error.empty() ? "apt-get update failed." : error);
   };

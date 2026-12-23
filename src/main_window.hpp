@@ -60,6 +60,7 @@ class MainWindow : public Gtk::ApplicationWindow {
  protected:
   bool on_delete_event(GdkEventAny* event) override;
   bool on_key_press_event(GdkEventKey* event) override;
+  bool allow_close();
 
  private:
   struct ShownFacts {

@@ -2,9 +2,11 @@
 
 #include "aptstamp.hpp"
 
+#include <cstdio>
 #include <ctime>
 #include <dirent.h>
 #include <sys/stat.h>
+#include <sys/types.h>
 
 namespace lcos {
 namespace sc {
@@ -61,7 +63,8 @@ long long apt_lists_mtime_sec(const std::string& lists_dir) {
   return ns <= 0 ? 0 : ns / 1000000000LL;
 }
 
-bool apt_lists_are_fresh(int max_age_sec, const std::string& lists_dir, long long now_sec) {
+bool apt_lists_are_fresh(int max_age_sec, const std::string& lists_dir, long long now_sec,
+                         const std::string& stamp_path) {
   if (max_age_sec < 0) {
     return false;
   }
@@ -85,10 +88,11 @@ bool apt_lists_are_fresh(int max_age_sec, const std::string& lists_dir, long lon
   if (!any_file) {
     return false;
   }
-  const long long mtime = apt_lists_mtime_sec(lists_dir);
-  if (mtime <= 0) {
+  const long long stamp_ns = stat_mtime_ns(stamp_path);
+  if (stamp_ns <= 0) {
     return false;
   }
+  const long long mtime = stamp_ns / 1000000000LL;
   if (now_sec < 0) {
     now_sec = static_cast<long long>(std::time(nullptr));
   }
@@ -96,6 +100,22 @@ bool apt_lists_are_fresh(int max_age_sec, const std::string& lists_dir, long lon
     return true;
   }
   return (now_sec - mtime) <= max_age_sec;
+}
+
+bool write_apt_lists_stamp(const std::string& stamp_path) {
+  const auto slash = stamp_path.rfind('/');
+  if (slash == std::string::npos || slash == 0) {
+    return false;
+  }
+  const std::string dir = stamp_path.substr(0, slash);
+  ::mkdir(dir.c_str(), 0755);
+  FILE* out = std::fopen(stamp_path.c_str(), "w");
+  if (out == nullptr) {
+    return false;
+  }
+  std::fputs("ok\n", out);
+  const bool ok = std::fclose(out) == 0;
+  return ok;
 }
 
 }  // namespace sc

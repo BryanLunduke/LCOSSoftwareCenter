@@ -23,6 +23,8 @@ struct CommandOutput {
 struct CaptureOptions {
   int timeout_sec = 0;
   bool c_locale = false;
+  // When this returns true the child is stopped and spawn_error is "Cancelled."
+  std::function<bool()> should_stop;
 };
 
 struct StreamOptions {
