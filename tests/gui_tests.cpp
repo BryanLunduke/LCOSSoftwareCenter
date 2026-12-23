@@ -10,6 +10,7 @@
 #include "style.hpp"
 
 #include <glib.h>
+#include <glibmm/main.h>
 #include <gtk/gtk.h>
 #include <gtkmm/application.h>
 #include <gtkmm/cssprovider.h>
@@ -72,7 +73,7 @@ int main(int argc, char** argv) {
   }
   // Don't hang a package build if the window never comes up.
   std::signal(SIGALRM, [](int) { ::_exit(1); });
-  ::alarm(45);
+  ::alarm(55);
 
   auto app = Gtk::Application::create("org.lunduke.LcosSoftwareCenter.GuiTest",
                                       Gio::APPLICATION_NON_UNIQUE);
@@ -110,6 +111,46 @@ int main(int argc, char** argv) {
     });
     check(saw_count, "status bar counts programs");
     check(!saw_mock, "status bar does not say Mockup");
+
+    bool saw_protected_refusal = false;
+    bool saw_install_confirm = false;
+    auto dismiss_protected = Glib::signal_timeout().connect(
+        [&] {
+          GList* tops = gtk_window_list_toplevels();
+          for (GList* item = tops; item != nullptr; item = item->next) {
+            GtkWidget* top = GTK_WIDGET(item->data);
+            if (!gtk_widget_get_visible(top)) {
+              continue;
+            }
+            const char* title =
+                GTK_IS_WINDOW(top) ? gtk_window_get_title(GTK_WINDOW(top)) : nullptr;
+            if (title != nullptr && std::strcmp(title, "Install Software") == 0) {
+              saw_install_confirm = true;
+            }
+            walk(top, [&](GtkWidget* widget) {
+              if (!GTK_IS_LABEL(widget) || !gtk_widget_get_visible(widget)) {
+                return;
+              }
+              const char* text = gtk_label_get_text(GTK_LABEL(widget));
+              if (text != nullptr &&
+                  std::strstr(text,
+                              "LCOS Command Center is part of LCOS and cannot be installed here.") !=
+                      nullptr) {
+                saw_protected_refusal = true;
+              }
+            });
+            if (GTK_IS_DIALOG(top) && (saw_protected_refusal || saw_install_confirm)) {
+              gtk_dialog_response(GTK_DIALOG(top), GTK_RESPONSE_OK);
+            }
+          }
+          g_list_free(tops);
+          return !(saw_protected_refusal || saw_install_confirm);
+        },
+        50);
+    window->begin_transaction("lcos-settings", true);
+    dismiss_protected.disconnect();
+    check(saw_protected_refusal, "protected --confirm refuses install of LCOS Command Center");
+    check(!saw_install_confirm, "protected --confirm does not open Install Software");
 
     window->begin_transaction("libreoffice", true, 0.4);
     bool saw_log = false;
@@ -290,11 +331,86 @@ int main(int argc, char** argv) {
       pump_ms(350);
     }
 
-    window->resize(800, 600);
-    window->navigate("app:libreoffice");
-    while (g_main_context_pending(nullptr)) {
-      g_main_context_iteration(nullptr, FALSE);
-    }
+    auto widget_origin = [](GtkWidget* widget, GtkWidget* relative, int* x, int* y, int* w,
+                            int* h) {
+      if (widget == nullptr || relative == nullptr || !gtk_widget_get_mapped(widget)) {
+        return false;
+      }
+      GtkAllocation alloc;
+      gtk_widget_get_allocation(widget, &alloc);
+      if (!gtk_widget_translate_coordinates(widget, relative, 0, 0, x, y)) {
+        return false;
+      }
+      *w = alloc.width;
+      *h = alloc.height;
+      return true;
+    };
+    auto find_visible = [&](GtkWidget* root, const std::function<bool(GtkWidget*)>& pred) {
+      GtkWidget* found = nullptr;
+      walk(root, [&](GtkWidget* widget) {
+        if (found == nullptr && gtk_widget_get_visible(widget) && pred(widget)) {
+          found = widget;
+        }
+      });
+      return found;
+    };
+    auto check_detail_layout = [&](int width, int height, bool side_by_side) {
+      window->resize(width, height);
+      window->navigate("app:libreoffice");
+      pump_ms(450);
+      GtkWidget* root = GTK_WIDGET(window->gobj());
+      GtkWidget* action = find_visible(root, [](GtkWidget* widget) {
+        return GTK_IS_BUTTON(widget) &&
+               gtk_style_context_has_class(gtk_widget_get_style_context(widget), "sc-big-button");
+      });
+      GtkWidget* title = find_visible(root, [](GtkWidget* widget) {
+        if (!GTK_IS_LABEL(widget)) {
+          return false;
+        }
+        const char* text = gtk_label_get_text(GTK_LABEL(widget));
+        return text != nullptr && std::strcmp(text, "LibreOffice") == 0;
+      });
+      GtkWidget* details = find_visible(root, [](GtkWidget* widget) {
+        if (!GTK_IS_LABEL(widget)) {
+          return false;
+        }
+        const char* text = gtk_label_get_text(GTK_LABEL(widget));
+        return text != nullptr && std::strcmp(text, "Details") == 0;
+      });
+      GtkWidget* gallery = find_visible(root, [](GtkWidget* widget) {
+        if (!GTK_IS_LABEL(widget)) {
+          return false;
+        }
+        const char* text = gtk_label_get_text(GTK_LABEL(widget));
+        return text != nullptr && std::strcmp(text, "About LibreOffice") == 0;
+      });
+      int ax = 0, ay = 0, aw = 0, ah = 0;
+      int tx = 0, ty = 0, tw = 0, th = 0;
+      int dx = 0, dy = 0, dw = 0, dh = 0;
+      int gx = 0, gy = 0, gw = 0, gh = 0;
+      const bool have_action = widget_origin(action, root, &ax, &ay, &aw, &ah);
+      const bool have_title = widget_origin(title, root, &tx, &ty, &tw, &th);
+      const bool have_details = widget_origin(details, root, &dx, &dy, &dw, &dh);
+      const bool have_gallery = widget_origin(gallery, root, &gx, &gy, &gw, &gh);
+      const std::string size = std::to_string(width) + "x" + std::to_string(height);
+      check(have_action, size + " detail page shows the action button");
+      check(have_title, size + " detail page shows the LibreOffice title");
+      check(have_details, size + " detail page shows Details");
+      if (have_action) {
+        check(ax >= 0 && ay >= 0 && ax + aw <= width + 2 && ay + ah <= height + 2,
+              size + " keeps the action button inside the window");
+      }
+      if (side_by_side) {
+        check(have_action && have_title && ax >= tx + tw, size + " puts Install to the right of the title");
+        check(have_details && have_gallery && dx >= gx + gw,
+              size + " puts Details beside the gallery");
+      } else if (have_action && have_title) {
+        check(ay >= ty + th, size + " stacks the action button under the title");
+      }
+    };
+    check_detail_layout(1180, 740, true);
+    check_detail_layout(1400, 800, true);
+    check_detail_layout(800, 600, false);
     window->navigate("installed");
     while (g_main_context_pending(nullptr)) {
       g_main_context_iteration(nullptr, FALSE);

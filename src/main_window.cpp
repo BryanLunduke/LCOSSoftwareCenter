@@ -41,6 +41,7 @@
 #include <gtkmm/separatortoolitem.h>
 #include <gtkmm/spinner.h>
 #include <gtkmm/textview.h>
+#include <gtkmm/scrolledwindow.h>
 #include <gtkmm/viewport.h>
 #include <gtkmm/toolitem.h>
 
@@ -101,8 +102,27 @@ class AdaptiveBox : public Gtk::Box {
     }
   }
 
+  // The detail page can stay as wide as its side-by-side natural size even
+  // after the window shrinks, because the viewport clips the overflow. Use
+  // the visible scrolled area so a narrow window still stacks.
+  int visible_width(int allocation_width) const {
+    int available = allocation_width;
+    for (const Gtk::Widget* parent = get_parent(); parent != nullptr;
+         parent = parent->get_parent()) {
+      if (dynamic_cast<const Gtk::Viewport*>(parent) == nullptr &&
+          dynamic_cast<const Gtk::ScrolledWindow*>(parent) == nullptr) {
+        continue;
+      }
+      const int parent_width = parent->get_allocated_width();
+      if (parent_width > 0) {
+        available = available > 0 ? std::min(available, parent_width) : parent_width;
+      }
+    }
+    return available;
+  }
+
   void on_size_allocate(Gtk::Allocation& allocation) override {
-    const int width = allocation.get_width();
+    const int width = visible_width(allocation.get_width());
     const bool narrow = width > 0 && width < threshold_;
     const auto orient = narrow ? Gtk::ORIENTATION_VERTICAL : Gtk::ORIENTATION_HORIZONTAL;
     if (get_orientation() != orient) {
@@ -1523,7 +1543,10 @@ Gtk::Widget* MainWindow::build_detail(const std::string& id) {
   size_row->pack_start(*bits.size_line, false, false);
   action->pack_start(*size_row, false, false);
   bits.action = action;
-  auto* head = Gtk::manage(new AdaptiveBox(920));
+  // 800x600 leaves the page about 600 px wide, so the head stacks and keeps
+  // Install on screen. The default 1180x740 window leaves about 980 px, so
+  // Install stays on the right of the title, matching the approved mockup.
+  auto* head = Gtk::manage(new AdaptiveBox(700));
   head->pack_start(*text, true, true);
   head->pack_start(*action, false, false);
   card->pack_start(*head, true, true);
@@ -1541,7 +1564,9 @@ Gtk::Widget* MainWindow::build_detail(const std::string& id) {
     page->pack_start(*note, false, false);
   }
 
-  auto* body = Gtk::manage(new AdaptiveBox(980));
+  // Same visible-width split as the head: stack Details under the gallery at
+  // 800x600, and keep Details beside the screenshots at 1180x740.
+  auto* body = Gtk::manage(new AdaptiveBox(760));
   body->set_margin_top(18);
   auto* shot_col = Gtk::manage(new Gtk::Box(Gtk::ORIENTATION_VERTICAL, 0));
   auto* shot_frame = Gtk::manage(new Gtk::Frame());
@@ -2441,13 +2466,14 @@ void MainWindow::offer_repair(bool only_if_needed) {
     }
     tx->running = false;
     tx->pulse.disconnect();
-    bar->set_fraction(1);
     close->set_sensitive(true);
     if (code == 0) {
+      bar->set_fraction(1);
       title->set_markup("<span size='x-large' weight='bold'>Package setup is finished</span>");
       bar->set_text("Done");
       return;
     }
+    bar->set_fraction(0);
     title->set_markup("<span size='x-large' weight='bold'>Package setup could not be finished</span>");
     Gtk::MessageDialog message(*dialog, "Could not finish package setup", false, Gtk::MESSAGE_ERROR,
                                Gtk::BUTTONS_CLOSE, true);
@@ -2459,6 +2485,7 @@ void MainWindow::offer_repair(bool only_if_needed) {
   if (!tx->client->start("recover", "", &error)) {
     tx->running = false;
     tx->pulse.disconnect();
+    bar->set_fraction(0);
     title->set_markup("<span size='x-large' weight='bold'>Package setup could not be started</span>");
     close->set_sensitive(true);
     Gtk::MessageDialog message(*dialog, "Could not start the repair", false, Gtk::MESSAGE_ERROR,

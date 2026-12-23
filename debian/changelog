@@ -1,3 +1,14 @@
+lcos-software-center (1.1.0-13) unstable; urgency=medium
+
+  * Keep the detail page side by side at the default 1180x740 window, with
+    Install on the right and Details beside the gallery. The 800x600 layout
+    still stacks and keeps Install visible.
+  * Refuse --confirm for a protected app that is not installed, the same way
+    removal of a protected app is refused.
+  * Leave the repair progress bar empty when package setup fails.
+
+ -- Lunduke Journal <bryan@lunduke.com>  Wed, 23 Dec 2026 16:30:00 +0000
+
 lcos-software-center (1.1.0-12) unstable; urgency=medium
 
   * Accept binary OpenPGP keys that contain '<', so Spotify can install.
