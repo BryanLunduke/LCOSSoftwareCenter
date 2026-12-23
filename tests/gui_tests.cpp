@@ -205,18 +205,18 @@ int main(int argc, char** argv) {
       }
     });
     check(search_entry != nullptr, "toolbar has a search entry");
+    auto pump_ms = [](int ms) {
+      const gint64 end = g_get_monotonic_time() + static_cast<gint64>(ms) * 1000;
+      while (g_get_monotonic_time() < end) {
+        while (g_main_context_pending(nullptr)) {
+          g_main_context_iteration(nullptr, FALSE);
+        }
+        g_usleep(10000);
+      }
+    };
     if (search_entry != nullptr) {
       window->navigate("home");
       const size_t back_before = window->history().back_stack().size();
-      auto pump_ms = [](int ms) {
-        const gint64 end = g_get_monotonic_time() + static_cast<gint64>(ms) * 1000;
-        while (g_get_monotonic_time() < end) {
-          while (g_main_context_pending(nullptr)) {
-            g_main_context_iteration(nullptr, FALSE);
-          }
-          g_usleep(10000);
-        }
-      };
       gtk_entry_set_text(GTK_ENTRY(search_entry), "c");
       pump_ms(350);
       gtk_entry_set_text(GTK_ENTRY(search_entry), "cm");
@@ -253,6 +253,51 @@ int main(int argc, char** argv) {
       if (sidebar != nullptr) {
         check(sidebar->get_selected_row() == nullptr, "search unselects Home in the sidebar");
       }
+    }
+
+    window->navigate("cat:system");
+    while (g_main_context_pending(nullptr)) {
+      g_main_context_iteration(nullptr, FALSE);
+    }
+    bool saw_thunar_tile = false;
+    walk(GTK_WIDGET(window->gobj()), [&](GtkWidget* widget) {
+      if (!GTK_IS_LABEL(widget)) {
+        return;
+      }
+      const char* text = gtk_label_get_text(GTK_LABEL(widget));
+      if (text != nullptr && std::strstr(text, "Thunar") != nullptr) {
+        saw_thunar_tile = true;
+      }
+    });
+    check(saw_thunar_tile, "system tools lists protected thunar");
+
+    if (search_entry != nullptr) {
+      gtk_entry_set_text(GTK_ENTRY(search_entry), "thunar");
+      gtk_widget_activate(search_entry);
+      pump_ms(400);
+      bool saw_thunar_search = false;
+      walk(GTK_WIDGET(window->gobj()), [&](GtkWidget* widget) {
+        if (!GTK_IS_LABEL(widget) || !gtk_widget_is_visible(widget)) {
+          return;
+        }
+        const char* text = gtk_label_get_text(GTK_LABEL(widget));
+        if (text != nullptr && std::strstr(text, "Thunar") != nullptr) {
+          saw_thunar_search = true;
+        }
+      });
+      check(saw_thunar_search, "search finds protected thunar");
+      gtk_entry_set_text(GTK_ENTRY(search_entry), "");
+      pump_ms(350);
+    }
+
+    window->resize(800, 600);
+    window->navigate("app:libreoffice");
+    while (g_main_context_pending(nullptr)) {
+      g_main_context_iteration(nullptr, FALSE);
+    }
+    window->navigate("installed");
+    while (g_main_context_pending(nullptr)) {
+      g_main_context_iteration(nullptr, FALSE);
     }
 
     window->navigate("cat:internet");

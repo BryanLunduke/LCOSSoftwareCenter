@@ -296,31 +296,41 @@ bool run_live_apt(const std::vector<std::string>& argv, int step, int total, std
   return true;
 }
 
-bool looks_like_key(const std::string& path) {
+bool looks_like_key(const std::string& path) { return looks_like_key_file(path); }
+
+bool read_file_bytes(const std::string& path, std::string* out, std::string* error,
+                     const std::string& fail) {
   const int fd = ::open(path.c_str(), O_RDONLY | O_NOFOLLOW);
   if (fd < 0) {
-    return false;
-  }
-  char buf[96];
-  const ssize_t n = ::read(fd, buf, sizeof buf);
-  ::close(fd);
-  if (n < 16) {
-    return false;
-  }
-  const std::string head(buf, buf + n);
-  if (head.find('<') != std::string::npos || head.find("Not Found") != std::string::npos) {
-    return false;
-  }
-  if (head.find("BEGIN PGP") != std::string::npos) {
-    return true;
-  }
-  for (ssize_t i = 0; i < n; ++i) {
-    const unsigned char c = static_cast<unsigned char>(buf[i]);
-    if (c == 0 || c < 9) {
-      return true;
+    if (error != nullptr) {
+      *error = fail;
     }
+    return false;
   }
-  return false;
+  std::string text;
+  char buf[4096];
+  while (true) {
+    const ssize_t n = ::read(fd, buf, sizeof buf);
+    if (n < 0) {
+      if (errno == EINTR) {
+        continue;
+      }
+      ::close(fd);
+      if (error != nullptr) {
+        *error = fail;
+      }
+      return false;
+    }
+    if (n == 0) {
+      break;
+    }
+    text.append(buf, buf + n);
+  }
+  ::close(fd);
+  if (out != nullptr) {
+    *out = std::move(text);
+  }
+  return true;
 }
 
 bool write_file_atomic(const std::string& path, const std::string& contents, std::string* error) {
@@ -457,6 +467,7 @@ bool download(const std::string& url, const std::string& dest, long max_bytes, i
     CaptureOptions cap;
     cap.c_locale = true;
     cap.timeout_sec = timeout_sec + 20;
+    cap.should_stop = [] { return stop_requested(); };
     const CommandOutput result = capture_command(argv, cap);
     if (result.spawn_error == "Cancelled." || stop_requested()) {
       ::unlink(tmp.c_str());
@@ -468,15 +479,8 @@ bool download(const std::string& url, const std::string& dest, long max_bytes, i
     const bool redirect = code == "301" || code == "302" || code == "303" || code == "307" || code == "308";
     if (redirect) {
       std::string headers;
-      const int fd = ::open(hdr.c_str(), O_RDONLY | O_NOFOLLOW);
-      if (fd >= 0) {
-        char buf[2048];
-        const ssize_t n = ::read(fd, buf, sizeof buf);
-        ::close(fd);
-        if (n > 0) {
-          headers.assign(buf, buf + n);
-        }
-      }
+      std::string header_error;
+      read_file_bytes(hdr, &headers, &header_error, "The download headers could not be read.");
       ::unlink(tmp.c_str());
       ::unlink(hdr.c_str());
       const std::string next = redirect_target(current, header_location(headers));
@@ -579,20 +583,12 @@ bool verify_steam_deb(const std::string& deb_path, const App& app, std::string* 
     }
   }
   std::string release;
-  {
-    const int fd = ::open(release_path.c_str(), O_RDONLY | O_NOFOLLOW);
-    if (fd < 0) {
+  if (!read_file_bytes(release_path, &release, error, "Valve's package index could not be read.") ||
+      release.empty()) {
+    if (error != nullptr && error->empty()) {
       *error = "Valve's package index could not be read.";
-      return false;
     }
-    char buf[65536];
-    const ssize_t n = ::read(fd, buf, sizeof buf);
-    ::close(fd);
-    if (n <= 0) {
-      *error = "Valve's package index could not be read.";
-      return false;
-    }
-    release.assign(buf, buf + n);
+    return false;
   }
   std::string listed_sha;
   long long listed_size = 0;
@@ -875,6 +871,7 @@ bool run_update(int step, int total, std::string* error) {
     *error = apt_failure(result);
     return false;
   }
+  write_apt_lists_stamp();
   return true;
 }
 

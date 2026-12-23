@@ -127,5 +127,10 @@ std::string preferences_path_for(const std::string& repo_id);
 bool valid_preferences_path(const std::string& path);
 bool valid_apt_list_path(const std::string& path);
 
+// True for an ASCII-armored OpenPGP key or a binary OpenPGP key. HTML and
+// plain error pages are rejected even when a binary key happens to contain '<'.
+bool looks_like_key_bytes(const std::string& bytes);
+bool looks_like_key_file(const std::string& path);
+
 }  // namespace sc
 }  // namespace lcos

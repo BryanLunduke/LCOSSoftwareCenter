@@ -2,12 +2,16 @@
 
 #include "safety.hpp"
 
+#include <algorithm>
 #include <cctype>
 #include <cstdio>
 #include <cstdlib>
 #include <cstring>
 #include <set>
 #include <sstream>
+
+#include <fcntl.h>
+#include <unistd.h>
 
 namespace lcos {
 namespace sc {
@@ -1014,6 +1018,50 @@ bool valid_preferences_path(const std::string& path) {
   }
   const std::string id = path.substr(prefix.size(), path.size() - prefix.size() - suffix.size());
   return valid_app_id(id) && path == preferences_path_for(id);
+}
+
+bool looks_like_key_bytes(const std::string& bytes) {
+  if (bytes.size() < 16) {
+    return false;
+  }
+  size_t i = 0;
+  while (i < bytes.size() &&
+         (bytes[i] == ' ' || bytes[i] == '\t' || bytes[i] == '\r' || bytes[i] == '\n')) {
+    ++i;
+  }
+  if (i < bytes.size() && bytes[i] == '<') {
+    return false;
+  }
+  const std::string head = bytes.substr(0, std::min(bytes.size(), size_t{512}));
+  if (head.find("BEGIN PGP") != std::string::npos) {
+    return true;
+  }
+  bool binary = false;
+  for (unsigned char c : head) {
+    if (c == 0 || c < 9 || c >= 0x80) {
+      binary = true;
+      break;
+    }
+  }
+  if (!binary) {
+    return false;
+  }
+  // OpenPGP packets set the high bit of the first octet.
+  return (static_cast<unsigned char>(bytes[0]) & 0x80) != 0;
+}
+
+bool looks_like_key_file(const std::string& path) {
+  const int fd = ::open(path.c_str(), O_RDONLY | O_NOFOLLOW);
+  if (fd < 0) {
+    return false;
+  }
+  char buf[512];
+  const ssize_t n = ::read(fd, buf, sizeof buf);
+  ::close(fd);
+  if (n < 16) {
+    return false;
+  }
+  return looks_like_key_bytes(std::string(buf, buf + n));
 }
 
 bool valid_apt_list_path(const std::string& path) {

@@ -18,7 +18,9 @@ Step make_step(StepKind kind, const std::string& summary, std::vector<std::strin
 }
 
 void push_update(Plan* plan) {
-  plan->steps.push_back(make_step(StepKind::AptUpdate, "Refresh the package lists", {"apt-get", "update"}));
+  plan->steps.push_back(make_step(StepKind::AptUpdate,
+                                  "Refresh the package lists if they are more than an hour old",
+                                  {"apt-get", "update"}));
 }
 
 void push_pin(Plan* plan, const Repo& repo) {

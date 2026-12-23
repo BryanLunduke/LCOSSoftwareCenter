@@ -25,11 +25,15 @@ struct AptStamp {
 AptStamp read_apt_stamp(const std::string& lists_dir = "/var/lib/apt/lists",
                         const std::string& status_path = "/var/lib/dpkg/status");
 
-// True when the newest package-list file is no older than max_age_sec.
-// An empty or missing lists directory is not fresh. now_sec < 0 uses the
-// current time.
+// True when a successful apt-get update stamp is no older than max_age_sec
+// and the lists directory still has files. A missing stamp is not fresh.
+// now_sec < 0 uses the current time.
 bool apt_lists_are_fresh(int max_age_sec = 3600, const std::string& lists_dir = "/var/lib/apt/lists",
-                         long long now_sec = -1);
+                         long long now_sec = -1,
+                         const std::string& stamp_path = "/var/cache/lcos-software-center/lists-updated");
+// Records a successful package-list refresh. Creates the cache directory.
+bool write_apt_lists_stamp(
+    const std::string& stamp_path = "/var/cache/lcos-software-center/lists-updated");
 
 // Newest regular-file mtime in lists_dir, or the directory mtime when the
 // directory has no files. 0 when the directory cannot be read.

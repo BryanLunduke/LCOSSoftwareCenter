@@ -11,7 +11,7 @@ namespace sc {
 // does not give that class a monospace font. Without this rule the apt log
 // is drawn in the theme's proportional font.
 const char kCss[] = R"CSS(
-.sc-page { padding: 22px 28px 28px 28px; }
+.sc-page { padding: 18px 16px 22px 16px; }
 .sc-content, .sc-content viewport { background-color: @theme_base_color; }
 .sc-sidebar { background-color: @theme_bg_color; }
 .sc-sidebar row { border-radius: 0; }
