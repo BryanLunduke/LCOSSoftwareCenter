@@ -244,6 +244,13 @@ int main() {
   check(thunar != nullptr && is_protected(*thunar), "thunar protected");
   if (thunar != nullptr) {
     check(!plan_remove(*thunar, catalog).allowed, "removing thunar refused");
+    check(!plan_install(*thunar, catalog).allowed, "installing thunar refused");
+  }
+  const App* settings = catalog.find("lcos-settings");
+  check(settings != nullptr && is_protected(*settings), "lcos-settings protected");
+  if (settings != nullptr) {
+    check(!plan_install(*settings, catalog).allowed, "installing lcos-settings refused");
+    check(!plan_remove(*settings, catalog).allowed, "removing lcos-settings refused");
   }
   const App* gimp = catalog.find("gimp");
   check(gimp != nullptr && plan_remove(*gimp, catalog).allowed, "gimp removable");

@@ -37,6 +37,11 @@ void push_pin(Plan* plan, const Repo& repo) {
 
 Plan plan_install(const App& app, const Catalog& catalog) {
   Plan plan;
+  if (is_protected(app)) {
+    plan.allowed = false;
+    plan.refusal = app.name + " is part of LCOS and cannot be installed here.";
+    return plan;
+  }
   const std::vector<std::string> apt_base = {"apt-get", "install", "-y"};
   switch (app.source) {
     case SourceType::Devuan:
