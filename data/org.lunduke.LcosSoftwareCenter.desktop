@@ -1,5 +1,5 @@
 [Desktop Entry]
-Name=LCOS Software Center
+Name=Software Install-inator
 GenericName=Software Installer
 Comment=Add and remove hand-picked software for the Lunduke Computer Operating System
 Exec=lcos-software-center
@@ -9,4 +9,4 @@ Type=Application
 Categories=System;PackageManager;
 StartupNotify=true
 StartupWMClass=lcos-software-center
-Keywords=Software;Install;Remove;Apps;Programs;Steam;Brave;Ladybird;LibreOffice;
+Keywords=Software;Store;Packages;Install;Install-inator;Remove;Apps;Programs;Steam;Brave;Ladybird;LibreOffice;

@@ -189,7 +189,7 @@ void fit_default_size(Gtk::Window& window) {
 
 MainWindow::MainWindow(Catalog* catalog, InstalledIndex* state)
     : catalog_(catalog), state_(state) {
-  set_title("LCOS Software Center");
+  set_title("Software Install-inator");
   set_icon_name("org.lunduke.LcosSoftwareCenter");
   fit_default_size(*this);
   add(root_);
@@ -463,10 +463,10 @@ Gtk::MenuBar* MainWindow::build_menu() {
     }
   });
   auto* help = add_menu("_Help");
-  add_item(help, "_About LCOS Software Center", [this] {
+  add_item(help, "_About Software Install-inator", [this] {
     Gtk::AboutDialog about;
     about.set_transient_for(*this);
-    about.set_program_name("LCOS Software Center");
+    about.set_program_name("Software Install-inator");
     about.set_version(LCOS_SC_VERSION);
     about.set_logo_icon_name("org.lunduke.LcosSoftwareCenter");
     about.set_comments("Add and remove software for the Lunduke Computer Operating System.");
@@ -574,7 +574,7 @@ Gtk::Widget* MainWindow::build_sidebar() {
     row->add(*l);
     sidebar_list_->append(*row);
   };
-  add_header("SOFTWARE CENTER");
+  add_header("INSTALL-INATOR");
   add_row("home", "go-home", "Home", -1);
   add_row("installed", "emblem-default", "Installed", -1);
   add_header("CATEGORIES");
@@ -1344,7 +1344,7 @@ void MainWindow::show_featured(int index, bool manual) {
 Gtk::Widget* MainWindow::build_home() {
   page_tiles_["home"].clear();
   auto* page = Gtk::manage(new Gtk::Box(Gtk::ORIENTATION_VERTICAL, 0));
-  page->pack_start(*build_page_header("system-software-install", "Welcome to the Software Center",
+  page->pack_start(*build_page_header("system-software-install", "Welcome to Software Install-inator",
                                       "Hand-picked software for LCOS. Click a program to "
                                       "learn more, then install it with one button."),
                    false, false);
@@ -1907,7 +1907,7 @@ Gtk::Widget* MainWindow::build_installed() {
   page->pack_start(*section_title("Programs you can remove"), false, false);
   page->pack_start(*make_list(mine), false, false);
   page->pack_start(*section_title("Part of LCOS"), false, false);
-  auto* hint = label("These keep LCOS running, so the Software Center will not remove them. "
+  auto* hint = label("These keep LCOS running, so Software Install-inator will not remove them. "
                      "Neither will it remove anything apt marks as essential, required or important.",
                      "dim-label");
   hint->set_line_wrap(true);
@@ -2095,7 +2095,7 @@ void MainWindow::begin_transaction(const std::string& app_id, bool install,
   body->pack_start(*head, false, false);
 
   auto* confirm = Gtk::manage(new Gtk::Box(Gtk::ORIENTATION_VERTICAL, 6));
-  confirm->pack_start(*label("<b>The Software Center will:</b>"), false, false, 4);
+  confirm->pack_start(*label("<b>Software Install-inator will:</b>"), false, false, 4);
   int n = 1;
   for (const auto& step : plan.steps) {
     auto* line = Gtk::manage(new Gtk::Box(Gtk::ORIENTATION_HORIZONTAL, 8));

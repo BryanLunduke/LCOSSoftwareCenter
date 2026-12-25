@@ -1,4 +1,4 @@
-# LCOS Software Center
+# Software Install-inator
 
 An easy, visual way to add and remove hand-picked software on the Lunduke
 Computer Operating System. Sibling of LCOS Command Center.

@@ -78,7 +78,7 @@ std::string catalog_path() {
 
 int main(int argc, char* argv[]) {
   g_set_prgname("lcos-software-center");
-  g_set_application_name("LCOS Software Center");
+  g_set_application_name("Software Install-inator");
   if (g_getenv("GDK_BACKEND") == nullptr) {
     g_setenv("GDK_BACKEND", "x11", FALSE);
   }
