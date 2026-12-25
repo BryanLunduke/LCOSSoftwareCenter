@@ -8,6 +8,7 @@
 #include "helper_client.hpp"
 #include "media.hpp"
 #include "plan.hpp"
+#include "safety.hpp"
 #include "widgets.hpp"
 
 #include <giomm/desktopappinfo.h>
@@ -131,13 +132,21 @@ class AdaptiveBox : public Gtk::Box {
       // Orientation changes during allocation leave the parent with the old
       // height, which paints the Install button over the gallery. Ask for a
       // fresh layout on the next cycle.
-      Glib::signal_idle().connect_once([this] { queue_resize(); });
+      if (!resize_idle_.connected()) {
+        resize_idle_ = Glib::signal_idle().connect([this] {
+          queue_resize();
+          return false;
+        });
+      }
     }
     Gtk::Box::on_size_allocate(allocation);
   }
 
+  ~AdaptiveBox() override { resize_idle_.disconnect(); }
+
  private:
   int threshold_;
+  sigc::connection resize_idle_;
 };
 
 Gtk::Widget* section_title(const std::string& text) {
@@ -234,9 +243,19 @@ MainWindow::~MainWindow() {
   if (ui_alive_) {
     ui_alive_->store(false);
   }
-  worker_.shutdown();
+  warm_timer_.disconnect();
   search_debounce_.disconnect();
   stop_featured_timer();
+  if (busy_) {
+    busy_->closed = true;
+    busy_->running = false;
+    busy_->pulse.disconnect();
+    if (busy_->client) {
+      busy_->client->cancel();
+    }
+    busy_.reset();
+  }
+  worker_.shutdown();
   for (auto& entry : pages_) {
     delete entry.second;
   }
@@ -741,7 +760,15 @@ void MainWindow::navigate(const std::string& key, bool record) {
       warmed_ = true;
       // Let the first user-visible page finish its own apt query before
       // background warming starts, so warming cannot starve that query.
-      Glib::signal_timeout().connect_once([this] { warm_catalog(); }, 1200);
+      warm_timer_.disconnect();
+      warm_timer_ = Glib::signal_timeout().connect(
+          [this, alive = ui_alive_] {
+            if (alive && alive->load()) {
+              warm_catalog();
+            }
+            return false;
+          },
+          1200);
     }
   }
   if (current_.rfind("app:", 0) == 0) {
@@ -1975,6 +2002,8 @@ void MainWindow::start_list_refresh() {
   body->set_margin_end(16);
   auto* title = label("<span size='x-large' weight='bold'>Refreshing the package lists…</span>");
   auto* bar = Gtk::manage(new Gtk::ProgressBar());
+  bar->set_show_text(true);
+  bar->set_ellipsize(Pango::ELLIPSIZE_END);
   bar->pulse();
   body->pack_start(*title, false, false);
   body->pack_start(*bar, false, false);
@@ -1984,10 +2013,24 @@ void MainWindow::start_list_refresh() {
   dialog->show_all();
   busy_ = std::make_shared<Operation>();
   auto tx = busy_;
+  auto alive = ui_alive_;
   tx->running = true;
   tx->can_cancel = true;
+  auto finish_close = [tx, dialog]() {
+    if (tx->closed) {
+      return;
+    }
+    tx->closed = true;
+    tx->running = false;
+    tx->pulse.disconnect();
+    dialog->hide();
+    Glib::signal_idle().connect_once([dialog] { delete dialog; });
+  };
   tx->pulse = Glib::signal_timeout().connect(
-      [bar] {
+      [tx, alive, bar] {
+        if (tx->closed || !alive || !alive->load()) {
+          return false;
+        }
         bar->pulse();
         return true;
       },
@@ -1995,11 +2038,15 @@ void MainWindow::start_list_refresh() {
   HelperCallbacks callbacks;
   callbacks.on_log = [](const std::string&) {};
   callbacks.on_done = [=](int code, const std::string& error) {
-    if (tx->closed) {
+    if (tx->closed || !alive || !alive->load()) {
       return;
     }
     tx->running = false;
     tx->pulse.disconnect();
+    if (tx->cancelling || error == "Cancelled.") {
+      finish_close();
+      return;
+    }
     close->set_sensitive(true);
     if (code == 0) {
       bar->set_fraction(1);
@@ -2021,26 +2068,31 @@ void MainWindow::start_list_refresh() {
     bar->set_text(error);
     close->set_sensitive(true);
   }
-  dialog->signal_response().connect([=](int) {
-    if (tx->running) {
-      if (tx->client) {
-        tx->client->cancel();
-      }
+  auto request_cancel = [=]() {
+    if (tx->cancelling) {
       return;
     }
-    tx->closed = true;
-    dialog->hide();
-    Glib::signal_idle().connect_once([dialog] { delete dialog; });
+    tx->cancelling = true;
+    title->set_markup("<span size='x-large' weight='bold'>Cancelling…</span>");
+    close->set_sensitive(false);
+    if (tx->client) {
+      tx->client->cancel();
+    }
+  };
+  dialog->signal_response().connect([=](int) {
+    if (tx->running) {
+      request_cancel();
+      return;
+    }
+    finish_close();
   });
   dialog->signal_delete_event().connect([=](GdkEventAny*) {
     if (tx->running) {
-      if (tx->client) {
-        tx->client->cancel();
-      }
+      request_cancel();
       return true;
     }
-    tx->closed = true;
-    return false;
+    finish_close();
+    return true;
   });
 }
 
@@ -2141,8 +2193,13 @@ void MainWindow::begin_transaction(const std::string& app_id, bool install,
 
   auto* progress = Gtk::manage(new Gtk::Box(Gtk::ORIENTATION_VERTICAL, 8));
   auto* step_label = label("");
+  step_label->set_line_wrap(true);
+  step_label->set_line_wrap_mode(Pango::WRAP_WORD_CHAR);
+  step_label->set_width_chars(36);
+  step_label->set_max_width_chars(58);
   auto* bar = Gtk::manage(new Gtk::ProgressBar());
   bar->set_show_text(true);
+  bar->set_ellipsize(Pango::ELLIPSIZE_END);
   progress->pack_start(*step_label, false, false, 4);
   progress->pack_start(*bar, false, false);
   auto* expander = Gtk::manage(new Gtk::Expander("Details"));
@@ -2221,6 +2278,7 @@ void MainWindow::begin_transaction(const std::string& app_id, bool install,
     auto end = buffer->end();
     log_view->scroll_to(end);
   };
+  auto alive = ui_alive_;
   auto close_dialog = [=](bool refresh) {
     if (tx->closed) {
       return;
@@ -2230,8 +2288,11 @@ void MainWindow::begin_transaction(const std::string& app_id, bool install,
     tx->pulse.disconnect();
     confirm_ = ConfirmBits();
     dialog->hide();
-    Glib::signal_idle().connect_once([=] {
+    Glib::signal_idle().connect_once([this, alive, dialog, refresh] {
       delete dialog;
+      if (!alive || !alive->load()) {
+        return;
+      }
       active_tx_.clear();
       if (refresh) {
         refresh_after_change();
@@ -2241,6 +2302,18 @@ void MainWindow::begin_transaction(const std::string& app_id, bool install,
       }
       process_queue();
     });
+  };
+  auto request_cancel = [=]() {
+    if (tx->cancelling) {
+      return;
+    }
+    tx->cancelling = true;
+    cancel->set_sensitive(false);
+    cancel->set_label("Cancelling…");
+    step_label->set_markup("<b>Cancelling…</b>");
+    if (tx->client) {
+      tx->client->cancel();
+    }
   };
   auto show_progress = [=]() {
     confirm->hide();
@@ -2257,8 +2330,9 @@ void MainWindow::begin_transaction(const std::string& app_id, bool install,
           "<b>Packages are being unpacked, so this can't be cancelled.</b>");
       return true;
     }
-    if (tx->client) {
-      tx->client->cancel();
+    if (tx->running) {
+      request_cancel();
+      return true;
     }
     close_dialog(false);
     return true;
@@ -2276,21 +2350,26 @@ void MainWindow::begin_transaction(const std::string& app_id, bool install,
       bar->pulse();
       tx->pulse = Glib::signal_timeout().connect(
           [=]() {
+            if (tx->closed || !alive || !alive->load()) {
+              return false;
+            }
             bar->pulse();
             return true;
           },
           80);
       HelperCallbacks callbacks;
-      callbacks.on_step = [=](int n, int total, const std::string& summary) {
-        if (tx->closed) {
+      callbacks.on_step = [=](int step_num, int total, const std::string& summary) {
+        if (tx->closed || !alive || !alive->load()) {
           return;
         }
         tx->pulse.disconnect();
-        step_label->set_markup("<b>Step " + std::to_string(n) + " of " + std::to_string(total) +
-                               ":</b>  " + esc(summary));
+        if (!tx->cancelling) {
+          step_label->set_markup("<b>Step " + std::to_string(step_num) + " of " +
+                                 std::to_string(total) + ":</b>  " + esc(summary));
+        }
       };
       callbacks.on_progress = [=](double fraction) {
-        if (tx->closed) {
+        if (tx->closed || !alive || !alive->load()) {
           return;
         }
         tx->pulse.disconnect();
@@ -2298,7 +2377,7 @@ void MainWindow::begin_transaction(const std::string& app_id, bool install,
         bar->set_text(format_progress_caption(fraction, live_rate_));
       };
       callbacks.on_rate = [=](double bytes_per_sec, int eta_sec) {
-        if (tx->closed) {
+        if (tx->closed || !alive || !alive->load()) {
           return;
         }
         live_rate_.have_speed = bytes_per_sec > 0;
@@ -2308,12 +2387,12 @@ void MainWindow::begin_transaction(const std::string& app_id, bool install,
         bar->set_text(format_progress_caption(bar->get_fraction(), live_rate_));
       };
       callbacks.on_log = [=](const std::string& line) {
-        if (!tx->closed) {
+        if (!tx->closed && alive && alive->load()) {
           append_log(line);
         }
       };
       callbacks.on_phase = [=](const std::string& phase) {
-        if (tx->closed || phase != "dpkg") {
+        if (tx->closed || !alive || !alive->load() || phase != "dpkg") {
           return;
         }
         tx->can_cancel = false;
@@ -2322,7 +2401,7 @@ void MainWindow::begin_transaction(const std::string& app_id, bool install,
         cancel->set_label("Can't cancel now");
       };
       callbacks.on_done = [=](int code, const std::string& error) {
-        if (tx->closed) {
+        if (tx->closed || !alive || !alive->load()) {
           return;
         }
         tx->running = false;
@@ -2377,8 +2456,9 @@ void MainWindow::begin_transaction(const std::string& app_id, bool install,
     if (tx->running && !tx->can_cancel) {
       return;
     }
-    if (tx->client) {
-      tx->client->cancel();
+    if (tx->running) {
+      request_cancel();
+      return;
     }
     close_dialog(false);
   });
@@ -2417,11 +2497,7 @@ void MainWindow::offer_repair(bool only_if_needed) {
     info.run();
     return;
   }
-  std::string detail = audit;
-  if (detail.size() > 700) {
-    detail.resize(700);
-    detail += "…";
-  }
+  const std::string detail = truncate_utf8(audit, 700, "…");
   Gtk::MessageDialog ask(*this, "Package setup was interrupted", false, Gtk::MESSAGE_QUESTION,
                          Gtk::BUTTONS_OK_CANCEL, true);
   ask.set_secondary_text(
@@ -2441,6 +2517,8 @@ void MainWindow::offer_repair(bool only_if_needed) {
   body->set_margin_end(16);
   auto* title = label("<span size='x-large' weight='bold'>Finishing package setup…</span>");
   auto* bar = Gtk::manage(new Gtk::ProgressBar());
+  bar->set_show_text(true);
+  bar->set_ellipsize(Pango::ELLIPSIZE_END);
   bar->pulse();
   body->pack_start(*title, false, false);
   body->pack_start(*bar, false, false);
@@ -2450,10 +2528,14 @@ void MainWindow::offer_repair(bool only_if_needed) {
   dialog->show_all();
   busy_ = std::make_shared<Operation>();
   auto tx = busy_;
+  auto alive = ui_alive_;
   tx->running = true;
   tx->can_cancel = false;
   tx->pulse = Glib::signal_timeout().connect(
-      [bar] {
+      [tx, alive, bar] {
+        if (tx->closed || !alive || !alive->load()) {
+          return false;
+        }
         bar->pulse();
         return true;
       },
@@ -2461,7 +2543,7 @@ void MainWindow::offer_repair(bool only_if_needed) {
   HelperCallbacks callbacks;
   callbacks.on_log = [](const std::string&) {};
   callbacks.on_done = [=](int code, const std::string& error) {
-    if (tx->closed) {
+    if (tx->closed || !alive || !alive->load()) {
       return;
     }
     tx->running = false;
@@ -2493,20 +2575,28 @@ void MainWindow::offer_repair(bool only_if_needed) {
     message.set_secondary_text(error);
     message.run();
   }
+  auto finish_close = [tx, dialog]() {
+    if (tx->closed) {
+      return;
+    }
+    tx->closed = true;
+    tx->running = false;
+    tx->pulse.disconnect();
+    dialog->hide();
+    Glib::signal_idle().connect_once([dialog] { delete dialog; });
+  };
   dialog->signal_response().connect([=](int) {
     if (tx->running) {
       return;
     }
-    tx->closed = true;
-    dialog->hide();
-    Glib::signal_idle().connect_once([dialog] { delete dialog; });
+    finish_close();
   });
   dialog->signal_delete_event().connect([=](GdkEventAny*) {
     if (tx->running) {
       return true;
     }
-    tx->closed = true;
-    return false;
+    finish_close();
+    return true;
   });
 }
 

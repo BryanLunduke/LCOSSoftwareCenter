@@ -60,6 +60,10 @@ HelperClient::~HelperClient() {
     int status = 0;
     ::waitpid(pid_, &status, WNOHANG);
   }
+  if (cancel_fd_ >= 0) {
+    ::close(cancel_fd_);
+    cancel_fd_ = -1;
+  }
   if (fd_ >= 0) {
     ::close(fd_);
     fd_ = -1;
@@ -103,18 +107,26 @@ bool HelperClient::start(const std::string& verb, const std::string& app_id, std
       argv.push_back("no-autoremove");
     }
   }
+  int in_fd = -1;
   int out_fd = -1;
   Glib::Pid pid = 0;
   try {
     Glib::spawn_async_with_pipes(
         "", argv, Glib::SPAWN_DO_NOT_REAP_CHILD | Glib::SPAWN_SEARCH_PATH,
-        sigc::slot<void>([] { ::dup2(STDOUT_FILENO, STDERR_FILENO); }), &pid, nullptr, &out_fd,
+        sigc::slot<void>([] { ::dup2(STDOUT_FILENO, STDERR_FILENO); }), &pid, &in_fd, &out_fd,
         nullptr);
   } catch (const Glib::Error& ex) {
     if (error != nullptr) {
       *error = ex.what();
     }
     return false;
+  }
+  cancel_fd_ = in_fd;
+  if (cancel_fd_ >= 0) {
+    const int cflags = ::fcntl(cancel_fd_, F_GETFD, 0);
+    if (cflags >= 0) {
+      ::fcntl(cancel_fd_, F_SETFD, cflags | FD_CLOEXEC);
+    }
   }
   fd_ = out_fd;
   pid_ = pid;
@@ -145,6 +157,10 @@ void HelperClient::cancel() {
   cancelled_ = true;
   if (dpkg_phase_ || pid_ == 0 || child_exited_) {
     return;
+  }
+  if (cancel_fd_ >= 0) {
+    ::close(cancel_fd_);
+    cancel_fd_ = -1;
   }
   ::kill(pid_, SIGTERM);
 }
@@ -253,6 +269,10 @@ void HelperClient::maybe_finish() {
   }
   finished_ = true;
   io_conn_.disconnect();
+  if (cancel_fd_ >= 0) {
+    ::close(cancel_fd_);
+    cancel_fd_ = -1;
+  }
   if (fd_ >= 0) {
     ::close(fd_);
     fd_ = -1;

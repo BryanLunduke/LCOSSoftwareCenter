@@ -13,6 +13,8 @@
 #include <gtkmm/image.h>
 #include <gtkmm/widget.h>
 
+#include <atomic>
+#include <memory>
 #include <string>
 #include <vector>
 
@@ -70,6 +72,7 @@ class ScreenshotArt : public Gtk::DrawingArea {
 class ScreenshotGallery : public Gtk::Box {
  public:
   ScreenshotGallery(const std::string& app_name, const std::vector<std::string>& paths);
+  ~ScreenshotGallery() override;
 
  protected:
   void on_size_allocate(Gtk::Allocation& allocation) override;
@@ -88,6 +91,7 @@ class ScreenshotGallery : public Gtk::Box {
   Gtk::Box* thumbs_ = nullptr;
   Gtk::Button* prev_ = nullptr;
   Gtk::Button* next_ = nullptr;
+  std::shared_ptr<std::atomic<bool>> alive_{std::make_shared<std::atomic<bool>>(true)};
 };
 
 }  // namespace sc

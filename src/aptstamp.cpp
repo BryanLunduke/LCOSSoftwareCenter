@@ -5,8 +5,10 @@
 #include <cstdio>
 #include <ctime>
 #include <dirent.h>
+#include <fcntl.h>
 #include <sys/stat.h>
 #include <sys/types.h>
+#include <unistd.h>
 
 namespace lcos {
 namespace sc {
@@ -109,13 +111,25 @@ bool write_apt_lists_stamp(const std::string& stamp_path) {
   }
   const std::string dir = stamp_path.substr(0, slash);
   ::mkdir(dir.c_str(), 0755);
-  FILE* out = std::fopen(stamp_path.c_str(), "w");
-  if (out == nullptr) {
+  const std::string tmp_path = stamp_path + ".tmp." + std::to_string(::getpid());
+  ::unlink(tmp_path.c_str());
+  const int fd =
+      ::open(tmp_path.c_str(), O_CREAT | O_EXCL | O_WRONLY | O_NOFOLLOW | O_CLOEXEC, 0644);
+  if (fd < 0) {
     return false;
   }
-  std::fputs("ok\n", out);
-  const bool ok = std::fclose(out) == 0;
-  return ok;
+  constexpr char kData[] = "ok\n";
+  const ssize_t n = ::write(fd, kData, sizeof(kData) - 1);
+  const bool closed = ::close(fd) == 0;
+  if (n != static_cast<ssize_t>(sizeof(kData) - 1) || !closed) {
+    ::unlink(tmp_path.c_str());
+    return false;
+  }
+  if (::rename(tmp_path.c_str(), stamp_path.c_str()) != 0) {
+    ::unlink(tmp_path.c_str());
+    return false;
+  }
+  return true;
 }
 
 }  // namespace sc

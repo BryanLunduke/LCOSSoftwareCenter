@@ -44,5 +44,9 @@ CommandOutput capture_command(const std::vector<std::string>& argv, CaptureOptio
 CommandOutput stream_command(const std::vector<std::string>& argv, const StreamOptions& options,
                              const StreamHandlers& handlers);
 
+// True when fd is a pipe/FIFO whose write end has been closed (POLLHUP/POLLERR).
+// Returns false for /dev/null, regular files, terminals, or an open pipe.
+bool stdin_pipe_closed(int fd);
+
 }  // namespace sc
 }  // namespace lcos

@@ -43,6 +43,7 @@ class HelperClient : public std::enable_shared_from_this<HelperClient> {
 
   HelperCallbacks cb_;
   int fd_ = -1;
+  int cancel_fd_ = -1;
   Glib::Pid pid_ = 0;
   sigc::connection io_conn_;
   sigc::connection child_conn_;

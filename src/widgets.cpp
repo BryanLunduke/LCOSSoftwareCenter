@@ -4,8 +4,11 @@
 
 #include "media.hpp"
 
+#include <gdkmm/display.h>
 #include <gdkmm/general.h>
+#include <gdkmm/monitor.h>
 #include <gdkmm/pixbuf.h>
+#include <glibmm/main.h>
 #include <glib.h>
 #include <gtkmm/dialog.h>
 #include <gtkmm/icontheme.h>
@@ -494,12 +497,36 @@ void ScreenshotGallery::show_index(int index) {
   }
 }
 
+ScreenshotGallery::~ScreenshotGallery() {
+  if (alive_) {
+    alive_->store(false);
+  }
+}
+
 void ScreenshotGallery::open_lightbox() {
   if (paths_.empty()) {
     return;
   }
   auto* dialog = new Gtk::Dialog(app_name_ + " screenshot", true);
-  dialog->set_default_size(920, 620);
+  int lb_w = 860;
+  int lb_h = 540;
+  if (auto display = Gdk::Display::get_default()) {
+    auto monitor = display->get_primary_monitor();
+    if (!monitor && display->get_n_monitors() > 0) {
+      monitor = display->get_monitor(0);
+    }
+    if (monitor) {
+      Gdk::Rectangle work{};
+      monitor->get_workarea(work);
+      if (work.get_width() > 200 && work.get_height() > 200) {
+        lb_w = std::min(lb_w, std::max(360, work.get_width() - 24));
+        lb_h = std::min(lb_h, std::max(260, work.get_height() - 40));
+      }
+    }
+  }
+  const int img_w = std::max(300, lb_w - 80);
+  const int img_h = std::max(200, lb_h - 100);
+  dialog->set_default_size(lb_w, lb_h);
   dialog->set_modal(true);
   if (auto* top = dynamic_cast<Gtk::Window*>(get_toplevel())) {
     if (top->get_realized() || top->get_visible()) {
@@ -522,7 +549,7 @@ void ScreenshotGallery::open_lightbox() {
   next->set_image(*make_ui_icon("go-next", 16));
   reveal_button_image(next);
   next->set_tooltip_text("Next screenshot");
-  auto* image = make_image(paths_[static_cast<size_t>(index_)], 880, 520);
+  auto* image = make_image(paths_[static_cast<size_t>(index_)], img_w, img_h);
   row->pack_start(*prev, false, false);
   row->pack_start(*image, true, true);
   row->pack_start(*next, false, false);
@@ -542,13 +569,18 @@ void ScreenshotGallery::open_lightbox() {
   }
 
   auto live = std::make_shared<int>(index_);
-  auto refresh = [this, live, image, caption, prev, next]() {
+  auto gallery_alive = alive_;
+  auto refresh = [this, gallery_alive, live, image, caption, prev, next, img_w, img_h]() {
+    if (!gallery_alive || !gallery_alive->load() || paths_.empty()) {
+      return;
+    }
     const int n = static_cast<int>(paths_.size());
     *live = (*live % n + n) % n;
     index_ = *live;
     show_index(index_);
     try {
-      auto pix = Gdk::Pixbuf::create_from_file(paths_[static_cast<size_t>(index_)], 880, 520, true);
+      auto pix =
+          Gdk::Pixbuf::create_from_file(paths_[static_cast<size_t>(index_)], img_w, img_h, true);
       image->set(pix);
     } catch (const Glib::Error&) {
     }
@@ -586,9 +618,19 @@ void ScreenshotGallery::open_lightbox() {
     }
     return false;
   });
-  dialog->signal_response().connect([dialog](int) {
+  auto closed = std::make_shared<bool>(false);
+  auto defer_delete = [dialog, closed]() {
+    if (*closed) {
+      return;
+    }
+    *closed = true;
     dialog->hide();
-    delete dialog;
+    Glib::signal_idle().connect_once([dialog] { delete dialog; });
+  };
+  dialog->signal_response().connect([defer_delete](int) { defer_delete(); });
+  dialog->signal_delete_event().connect([defer_delete](GdkEventAny*) {
+    defer_delete();
+    return true;
   });
   dialog->show_all();
   if (!many) {

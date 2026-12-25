@@ -132,5 +132,10 @@ bool valid_apt_list_path(const std::string& path);
 bool looks_like_key_bytes(const std::string& bytes);
 bool looks_like_key_file(const std::string& path);
 
+// Truncates text to at most max_bytes without splitting a multi-byte UTF-8
+// character, appending suffix when truncation occurs.
+std::string truncate_utf8(const std::string& text, size_t max_bytes,
+                          const std::string& suffix = "…");
+
 }  // namespace sc
 }  // namespace lcos

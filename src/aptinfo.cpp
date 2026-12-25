@@ -76,22 +76,22 @@ Candidate apt_candidate(const std::vector<std::string>& packages) {
     if (colon == std::string::npos) {
       continue;
     }
-    const std::string key = line.substr(0, colon);
+    const std::string field_name = line.substr(0, colon);
     std::string value = line.substr(colon + 1);
     while (!value.empty() && value[0] == ' ') {
       value.erase(value.begin());
     }
-    if (key == "Package") {
+    if (field_name == "Package") {
       if (in_stanza) {
         finish();
       }
       package = value;
       in_stanza = true;
-    } else if (key == "Version" && version.empty()) {
+    } else if (field_name == "Version" && version.empty()) {
       version = value;
-    } else if (key == "Installed-Size") {
+    } else if (field_name == "Installed-Size") {
       installed_kb = std::strtol(value.c_str(), nullptr, 10);
-    } else if (key == "Size") {
+    } else if (field_name == "Size") {
       download = std::strtol(value.c_str(), nullptr, 10);
     }
   }

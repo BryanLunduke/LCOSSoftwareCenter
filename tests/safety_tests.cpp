@@ -6,7 +6,10 @@
 
 #include <clocale>
 #include <cstdio>
+#include <fcntl.h>
+#include <glib.h>
 #include <string>
+#include <unistd.h>
 
 namespace {
 
@@ -400,6 +403,54 @@ int main() {
     const CommandOutput facts_out = capture_command(query);
     const std::string live = removal_refusal(removed, parse_dpkg_facts(facts_out.out));
     check(!live.empty(), "live apt removal simulation is refused");
+  }
+
+  // H1 regression: pipe-EOF cancellation detects closed write end, ignores /dev/null.
+  {
+    int pfd[2] = {-1, -1};
+    check(::pipe2(pfd, O_CLOEXEC) == 0, "pipe2 opens for H1 cancel test");
+    if (pfd[0] >= 0 && pfd[1] >= 0) {
+      check(!stdin_pipe_closed(pfd[0]), "open cancel pipe does not report closed");
+      ::close(pfd[1]);
+      pfd[1] = -1;
+      check(stdin_pipe_closed(pfd[0]), "closed cancel pipe reports closed (POLLHUP)");
+      CaptureOptions pipe_cancel_opt;
+      pipe_cancel_opt.timeout_sec = 5;
+      pipe_cancel_opt.should_stop = [fd = pfd[0]] { return stdin_pipe_closed(fd); };
+      const CommandOutput stopped = capture_command({"/bin/sleep", "8"}, pipe_cancel_opt);
+      check(stopped.spawn_error == "Cancelled.",
+            "capture_command cancels promptly on closed stdin pipe");
+      ::close(pfd[0]);
+    }
+    const int devnull = ::open("/dev/null", O_RDONLY | O_CLOEXEC);
+    check(devnull >= 0, "/dev/null opens for H1 non-cancel check");
+    if (devnull >= 0) {
+      check(!stdin_pipe_closed(devnull), "/dev/null stdin does not spuriously cancel");
+      ::close(devnull);
+    }
+  }
+
+  // L3 regression: UTF-8 safe truncation never splits multi-byte characters.
+  {
+    check(truncate_utf8("hello", 10) == "hello", "truncate_utf8 keeps short strings");
+    // "abc" (3) + "…" (3 bytes: E2 80 A6) + "def" (3)
+    const std::string s3 = "abc\xE2\x80\xA6""def";
+    for (size_t cap = 0; cap <= s3.size(); ++cap) {
+      const std::string out = truncate_utf8(s3, cap, "...");
+      check(g_utf8_validate(out.data(), static_cast<gssize>(out.size()), nullptr) != FALSE,
+            "truncate_utf8 3-byte boundary stays valid UTF-8");
+    }
+    check(truncate_utf8(s3, 4, "...") == "abc...", "truncate_utf8 steps back before 3-byte char");
+    check(truncate_utf8(s3, 5, "...") == "abc...", "truncate_utf8 steps back across 3-byte tail");
+    check(truncate_utf8(s3, 6, "...") == "abc\xE2\x80\xA6...", "truncate_utf8 keeps full 3-byte char");
+    // 4-byte emoji "🚀" (F0 9F 9A 80)
+    const std::string s4 = "ab\xF0\x9F\x9A\x80""cd";
+    for (size_t cap = 0; cap <= s4.size(); ++cap) {
+      const std::string out = truncate_utf8(s4, cap, "...");
+      check(g_utf8_validate(out.data(), static_cast<gssize>(out.size()), nullptr) != FALSE,
+            "truncate_utf8 4-byte boundary stays valid UTF-8");
+    }
+    check(truncate_utf8(s4, 5, "...") == "ab...", "truncate_utf8 steps back before 4-byte char");
   }
 
   if (failures == 0) {
