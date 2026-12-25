@@ -1,3 +1,16 @@
+lcos-software-center (1.1.0-14) unstable; urgency=medium
+
+  * Rename user-facing display strings from "LCOS Software Center" to
+    "Software Install-inator" (window title, About dialog, sidebar header,
+    home welcome, confirmation/error messages, catalog entry, desktop
+    launcher, metainfo, manpage, and README). Package name, binary,
+    desktop ID, polkit action ID, and internal paths remain unchanged for
+    seamless LCOS 1.0.x upgrades.
+  * Keep software/store/packages/install/install-inator keywords in the
+    desktop launcher so menu search continues to match.
+
+ -- Lunduke Journal <bryan@lunduke.com>  Fri, 25 Dec 2026 18:00:00 +0000
+
 lcos-software-center (1.1.0-13) unstable; urgency=medium
 
   * Keep the detail page side by side at the default 1180x740 window, with

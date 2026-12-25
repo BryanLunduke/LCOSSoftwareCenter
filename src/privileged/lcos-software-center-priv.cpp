@@ -1223,7 +1223,7 @@ int main(int argc, char* argv[]) {
   const lcos::sc::Plan plan = install ? lcos::sc::plan_install(*app, catalog)
                                       : lcos::sc::plan_remove(*app, catalog, !no_autoremove);
   if (!plan.allowed) {
-    lcos::sc::emit_error(plan.refusal.empty() ? "The Software Center will not change that program."
+    lcos::sc::emit_error(plan.refusal.empty() ? "Software Install-inator will not change that program."
                                               : plan.refusal);
     return 5;
   }

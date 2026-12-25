@@ -89,7 +89,7 @@ bool HelperClient::start(const std::string& verb, const std::string& app_id, std
   }
   if (!g_file_test("/usr/bin/pkexec", G_FILE_TEST_IS_EXECUTABLE)) {
     if (error != nullptr) {
-      *error = "pkexec is not installed, so the Software Center cannot ask for permission.";
+      *error = "pkexec is not installed, so Software Install-inator cannot ask for permission.";
     }
     return false;
   }
