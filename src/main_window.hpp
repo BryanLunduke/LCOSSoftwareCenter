@@ -155,6 +155,7 @@ class MainWindow : public Gtk::ApplicationWindow {
   BannerCarousel featured_;
   sigc::connection search_debounce_;
   sigc::connection featured_timer_;
+  sigc::connection warm_timer_;
   bool featured_crossfade_ = false;
 
   std::map<std::string, Gtk::Widget*> pages_;
@@ -185,6 +186,7 @@ class MainWindow : public Gtk::ApplicationWindow {
   struct Operation {
     bool closed = false;
     bool running = false;
+    bool cancelling = false;
     bool can_cancel = true;
     std::shared_ptr<HelperClient> client;
     sigc::connection pulse;

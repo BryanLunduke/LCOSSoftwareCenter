@@ -1,3 +1,27 @@
+lcos-software-center (1.1.0-15) unstable; urgency=medium
+
+  * Fix pkexec cancellation by wiring a stdin cancel pipe from HelperClient
+    to lcos-software-center-priv (checked via POLLHUP on FIFO stdin before
+    dpkg starts, leaving /dev/null unaffected) and keeping the dialog in a
+    "Cancelling…" state until the helper finishes (H1).
+  * Fix MainWindow and ScreenshotGallery lifetime hazards: guard warm_catalog,
+    ResponsiveBox resize idle, close_dialog idle, and HelperClient callbacks
+    against destruction; clean up busy_ in ~MainWindow(); defer lightbox
+    dialog deletion via signal_idle (H2).
+  * Wrap transaction step_label (max 58 chars, WORD_CHAR) and ellipsize
+    progress bars so long repository error messages stay within 720 px (H3).
+  * Harden process spawning: pre-build argv/envp before fork() for
+    async-signal safety (M1), open pipes with pipe2(..., O_CLOEXEC) (M2),
+    avoid busy-spin when nfds == 0 and escalate SIGTERM to SIGKILL after 5 s
+    (M3), and guard status.write_fd == 3 during dup2 (L1).
+  * Fix Gtk::Dialog leaks on WM close in Refresh Package Lists and Repair
+    (M4), write apt lists stamp atomically with O_NOFOLLOW (L2), truncate
+    repair audit text on UTF-8 boundaries (L3), clamp screenshot lightbox
+    size for 1024x600 screens (L4), and fix -Wshadow warning in aptinfo.cpp
+    (L5).
+
+ -- Lunduke Journal <bryan@lunduke.com>  Fri, 25 Dec 2026 18:30:00 +0000
+
 lcos-software-center (1.1.0-14) unstable; urgency=medium
 
   * Rename user-facing display strings from "LCOS Software Center" to

@@ -12,8 +12,11 @@
 #include <fcntl.h>
 #include <poll.h>
 #include <signal.h>
+#include <sys/stat.h>
 #include <sys/wait.h>
 #include <unistd.h>
+
+extern char** environ;
 
 namespace lcos {
 namespace sc {
@@ -25,7 +28,7 @@ struct Pipe {
 
   bool open() {
     int fds[2] = {-1, -1};
-    if (::pipe(fds) != 0) {
+    if (::pipe2(fds, O_CLOEXEC) != 0) {
       return false;
     }
     read_fd = fds[0];
@@ -60,10 +63,35 @@ std::vector<char*> c_argv(std::vector<std::string>* args) {
   return ptrs;
 }
 
-void exec_child(std::vector<std::string> args) {
-  auto ptrs = c_argv(&args);
-  ::execvp(ptrs[0], ptrs.data());
-  _exit(127);
+// Pre-build a child environment with C locale overrides before fork() so the
+// child only calls async-signal-safe functions after fork().
+std::vector<std::string> build_c_locale_env() {
+  std::vector<std::string> env;
+  if (environ != nullptr) {
+    for (char** p = environ; *p != nullptr; ++p) {
+      const std::string entry(*p);
+      if (entry.rfind("LC_ALL=", 0) == 0 || entry.rfind("LANG=", 0) == 0 ||
+          entry.rfind("LANGUAGE=", 0) == 0) {
+        continue;
+      }
+      env.push_back(entry);
+    }
+  }
+  env.emplace_back("LC_ALL=C");
+  env.emplace_back("LANG=C");
+  env.emplace_back("LANGUAGE=C");
+  return env;
+}
+
+void dup_inheritable(int src_fd, int dst_fd) {
+  if (src_fd != dst_fd) {
+    ::dup2(src_fd, dst_fd);
+  } else {
+    const int flags = ::fcntl(dst_fd, F_GETFD);
+    if (flags >= 0) {
+      ::fcntl(dst_fd, F_SETFD, flags & ~FD_CLOEXEC);
+    }
+  }
 }
 
 // Read whatever is waiting. Returns false when the pipe is finished.
@@ -134,7 +162,28 @@ double apt_status_fraction(const std::string& line) {
   return pct / 100.0;
 }
 
+constexpr int kCancelKillGraceSec = 5;
+
 }  // namespace
+
+bool stdin_pipe_closed(int fd) {
+  if (fd < 0) {
+    return false;
+  }
+  struct stat st;
+  if (::fstat(fd, &st) != 0 || !S_ISFIFO(st.st_mode)) {
+    return false;
+  }
+  pollfd pfd{};
+  pfd.fd = fd;
+  pfd.events = 0;
+  pfd.revents = 0;
+  const int pr = ::poll(&pfd, 1, 0);
+  if (pr <= 0) {
+    return false;
+  }
+  return (pfd.revents & (POLLHUP | POLLERR | POLLNVAL)) != 0;
+}
 
 CommandOutput capture_command(const std::vector<std::string>& argv, CaptureOptions options) {
   CommandOutput result;
@@ -150,6 +199,16 @@ CommandOutput capture_command(const std::vector<std::string>& argv, CaptureOptio
     err.close_both();
     return result;
   }
+  // Prepare argv and optional C-locale envp before fork() so the child stays
+  // strictly async-signal-safe.
+  std::vector<std::string> args = argv;
+  std::vector<char*> argv_ptrs = c_argv(&args);
+  std::vector<std::string> env_storage;
+  std::vector<char*> env_ptrs;
+  if (options.c_locale) {
+    env_storage = build_c_locale_env();
+    env_ptrs = c_argv(&env_storage);
+  }
   const pid_t pid = ::fork();
   if (pid < 0) {
     result.spawn_error = std::strerror(errno);
@@ -158,16 +217,14 @@ CommandOutput capture_command(const std::vector<std::string>& argv, CaptureOptio
     return result;
   }
   if (pid == 0) {
+    dup_inheritable(out.write_fd, STDOUT_FILENO);
+    dup_inheritable(err.write_fd, STDERR_FILENO);
     if (options.c_locale) {
-      ::setenv("LC_ALL", "C", 1);
-      ::setenv("LANG", "C", 1);
-      ::setenv("LANGUAGE", "C", 1);
+      ::execvpe(argv_ptrs[0], argv_ptrs.data(), env_ptrs.data());
+    } else {
+      ::execvp(argv_ptrs[0], argv_ptrs.data());
     }
-    ::dup2(out.write_fd, STDOUT_FILENO);
-    ::dup2(err.write_fd, STDERR_FILENO);
-    out.close_both();
-    err.close_both();
-    exec_child(argv);
+    ::_exit(127);
   }
   out.close_write();
   err.close_write();
@@ -178,18 +235,28 @@ CommandOutput capture_command(const std::vector<std::string>& argv, CaptureOptio
   bool reaped = false;
   bool killed = false;
   bool cancel_sent = false;
+  std::chrono::steady_clock::time_point cancel_time;
   int status = 0;
   const auto started = std::chrono::steady_clock::now();
   while (out_open || err_open || !reaped) {
+    const auto now = std::chrono::steady_clock::now();
     if (!killed && !cancel_sent && options.should_stop && options.should_stop()) {
       ::kill(pid, SIGTERM);
       cancel_sent = true;
+      cancel_time = now;
       result.spawn_error = "Cancelled.";
     }
+    if (!killed && cancel_sent) {
+      const auto since_cancel =
+          std::chrono::duration_cast<std::chrono::seconds>(now - cancel_time).count();
+      if (since_cancel >= kCancelKillGraceSec) {
+        ::kill(pid, SIGKILL);
+        killed = true;
+      }
+    }
     if (!killed && options.timeout_sec > 0) {
-      const auto elapsed = std::chrono::duration_cast<std::chrono::seconds>(
-                               std::chrono::steady_clock::now() - started)
-                               .count();
+      const auto elapsed =
+          std::chrono::duration_cast<std::chrono::seconds>(now - started).count();
       if (elapsed > options.timeout_sec) {
         ::kill(pid, SIGKILL);
         killed = true;
@@ -224,6 +291,8 @@ CommandOutput capture_command(const std::vector<std::string>& argv, CaptureOptio
           drain(err.read_fd, &result.err, &err_open);
         }
       }
+    } else if (!reaped) {
+      ::poll(nullptr, 0, 50);
     }
     if (!reaped) {
       const pid_t w = ::waitpid(pid, &status, WNOHANG);
@@ -257,6 +326,8 @@ CommandOutput stream_command(const std::vector<std::string>& argv, const StreamO
     status.close_both();
     return result;
   }
+  std::vector<std::string> args = argv;
+  std::vector<char*> argv_ptrs = c_argv(&args);
   const pid_t pid = ::fork();
   if (pid < 0) {
     result.spawn_error = std::strerror(errno);
@@ -266,14 +337,13 @@ CommandOutput stream_command(const std::vector<std::string>& argv, const StreamO
   }
   if (pid == 0) {
     ::setpgid(0, 0);
-    ::dup2(log.write_fd, STDOUT_FILENO);
-    ::dup2(log.write_fd, STDERR_FILENO);
+    dup_inheritable(log.write_fd, STDOUT_FILENO);
+    dup_inheritable(log.write_fd, STDERR_FILENO);
     if (options.apt_status_fd) {
-      ::dup2(status.write_fd, 3);
-      status.close_both();
+      dup_inheritable(status.write_fd, 3);
     }
-    log.close_both();
-    exec_child(argv);
+    ::execvp(argv_ptrs[0], argv_ptrs.data());
+    ::_exit(127);
   }
   ::setpgid(pid, pid);
   log.close_write();
@@ -289,18 +359,28 @@ CommandOutput stream_command(const std::vector<std::string>& argv, const StreamO
   bool reaped = false;
   bool killed = false;
   bool cancel_sent = false;
+  std::chrono::steady_clock::time_point cancel_time;
   int wait_status = 0;
   const auto started = std::chrono::steady_clock::now();
   while (log_open || status_open || !reaped) {
+    const auto now = std::chrono::steady_clock::now();
     if (!killed && !cancel_sent && options.should_stop && options.should_stop()) {
       ::kill(-pid, SIGTERM);
       cancel_sent = true;
+      cancel_time = now;
       result.spawn_error = "Cancelled.";
     }
+    if (!killed && cancel_sent) {
+      const auto since_cancel =
+          std::chrono::duration_cast<std::chrono::seconds>(now - cancel_time).count();
+      if (since_cancel >= kCancelKillGraceSec) {
+        ::kill(-pid, SIGKILL);
+        killed = true;
+      }
+    }
     if (!killed && options.timeout_sec > 0) {
-      const auto elapsed = std::chrono::duration_cast<std::chrono::seconds>(
-                               std::chrono::steady_clock::now() - started)
-                               .count();
+      const auto elapsed =
+          std::chrono::duration_cast<std::chrono::seconds>(now - started).count();
       if (elapsed > options.timeout_sec) {
         ::kill(-pid, SIGKILL);
         killed = true;
@@ -351,6 +431,8 @@ CommandOutput stream_command(const std::vector<std::string>& argv, const StreamO
           });
         }
       }
+    } else if (!reaped) {
+      ::poll(nullptr, 0, 50);
     }
     if (!reaped) {
       const pid_t w = ::waitpid(pid, &wait_status, WNOHANG);

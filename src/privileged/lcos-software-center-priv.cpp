@@ -65,6 +65,9 @@ bool stop_requested() {
   if (g_cancel) {
     return true;
   }
+  if (stdin_pipe_closed(STDIN_FILENO)) {
+    return true;
+  }
   return ::getppid() == 1;
 }
 

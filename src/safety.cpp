@@ -1090,5 +1090,16 @@ bool valid_apt_list_path(const std::string& path) {
   return true;
 }
 
+std::string truncate_utf8(const std::string& text, size_t max_bytes, const std::string& suffix) {
+  if (text.size() <= max_bytes) {
+    return text;
+  }
+  size_t cut = max_bytes;
+  while (cut > 0 && (static_cast<unsigned char>(text[cut]) & 0xC0u) == 0x80u) {
+    --cut;
+  }
+  return text.substr(0, cut) + suffix;
+}
+
 }  // namespace sc
 }  // namespace lcos

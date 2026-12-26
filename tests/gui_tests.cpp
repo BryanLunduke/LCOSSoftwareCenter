@@ -7,6 +7,7 @@
 #include "catalog.hpp"
 #include "installed.hpp"
 #include "main_window.hpp"
+#include "safety.hpp"
 #include "style.hpp"
 
 #include <glib.h>
@@ -612,8 +613,76 @@ int main(int argc, char** argv) {
       check(saw_prev, "lightbox shows Previous for a multi-screenshot app");
     }
 
+    // H3 regression: a 200+ char repository_fetch_error() wraps cleanly <= 720 px wide.
+    {
+      window->begin_transaction("gimp", true, 0.5);
+      pump_ms(150);
+      GtkWidget* tx_dlg = nullptr;
+      GList* tops = gtk_window_list_toplevels();
+      for (GList* item = tops; item != nullptr; item = item->next) {
+        const char* t = gtk_window_get_title(GTK_WINDOW(item->data));
+        if (t != nullptr && std::strstr(t, "Install Software") != nullptr &&
+            gtk_widget_get_visible(GTK_WIDGET(item->data))) {
+          tx_dlg = GTK_WIDGET(item->data);
+          break;
+        }
+      }
+      g_list_free(tops);
+      check(tx_dlg != nullptr, "H3: install progress preview dialog is visible");
+      if (tx_dlg != nullptr) {
+        GtkWidget* step_lbl = nullptr;
+        walk(tx_dlg, [&](GtkWidget* widget) {
+          if (step_lbl == nullptr && GTK_IS_LABEL(widget)) {
+            const char* txt = gtk_label_get_text(GTK_LABEL(widget));
+            if (txt != nullptr && std::strstr(txt, "Step ") != nullptr) {
+              step_lbl = widget;
+            }
+          }
+        });
+        check(step_lbl != nullptr, "H3: found step_label in transaction dialog");
+        if (step_lbl != nullptr) {
+          const std::string long_apt =
+              "Err:1 http://deb.devuan.org/merged excalibur-backports InRelease\n"
+              "  502  Bad Gateway [IP: 192.0.2.1 80]\n"
+              "E: Failed to fetch http://deb.devuan.org/merged/dists/excalibur-backports/InRelease  "
+              "502  Bad Gateway [IP: 192.0.2.1 80]\n"
+              "E: Some index files failed to download. They have been ignored, or old ones used instead.\n";
+          const std::string err = lcos::sc::hide_base_codename(
+              lcos::sc::repository_fetch_error(long_apt) +
+              " Details: http://deb.devuan.org/merged/dists/backports/InRelease returned 502 Bad Gateway "
+              "while refreshing software package lists over the configured network connection.");
+          char* escaped = g_markup_escape_text(err.c_str(), -1);
+          const std::string markup = std::string("<b>") + escaped + "</b>";
+          g_free(escaped);
+          gtk_label_set_markup(GTK_LABEL(step_lbl), markup.c_str());
+          pump_ms(150);
+          int min_w = 0;
+          int nat_w = 0;
+          gtk_widget_get_preferred_width(tx_dlg, &min_w, &nat_w);
+          check(min_w <= 720, "H3: error dialog min width <= 720 px (got " + std::to_string(min_w) + ")");
+          check(nat_w <= 720, "H3: error dialog nat width <= 720 px (got " + std::to_string(nat_w) + ")");
+        }
+        gtk_dialog_response(GTK_DIALOG(tx_dlg), GTK_RESPONSE_CANCEL);
+        pump_ms(100);
+      }
+    }
+
     window->hide();
     delete window;
+
+    // H2 regression: destroying a MainWindow within <1200 ms while the GLib main
+    // loop continues past the 1200 ms warm_catalog() timer must not UAF.
+    {
+      auto* short_lived = new lcos::sc::MainWindow(&catalog, &state);
+      app->add_window(*short_lived);
+      short_lived->present();
+      pump_ms(80);
+      short_lived->hide();
+      delete short_lived;
+      pump_ms(1350);
+      check(true, "H2: short-lived MainWindow destroyed <1200ms survived warm_catalog timer");
+    }
+
     app->quit();
   });
   const int code = app->run(argc, argv);
