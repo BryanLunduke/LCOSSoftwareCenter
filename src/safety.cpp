@@ -10,7 +10,9 @@
 #include <set>
 #include <sstream>
 
+#include <cerrno>
 #include <fcntl.h>
+#include <sys/stat.h>
 #include <unistd.h>
 
 namespace lcos {
@@ -1099,6 +1101,53 @@ std::string truncate_utf8(const std::string& text, size_t max_bytes, const std::
     --cut;
   }
   return text.substr(0, cut) + suffix;
+}
+
+bool VendorFileRollback::note_before_write(const std::string& path) {
+  if (!armed_ || path.empty()) {
+    return false;
+  }
+  struct stat st;
+  return ::lstat(path.c_str(), &st) != 0 && errno == ENOENT;
+}
+
+void VendorFileRollback::commit_created(const std::string& path, bool was_absent) {
+  if (!armed_ || !was_absent || path.empty()) {
+    return;
+  }
+  for (const auto& existing : created_) {
+    if (existing == path) {
+      return;
+    }
+  }
+  created_.push_back(path);
+}
+
+void VendorFileRollback::disarm() {
+  armed_ = false;
+  created_.clear();
+}
+
+std::vector<std::string> VendorFileRollback::rollback() {
+  std::vector<std::string> removed;
+  if (!armed_) {
+    return removed;
+  }
+  armed_ = false;
+  for (auto it = created_.rbegin(); it != created_.rend(); ++it) {
+    struct stat st;
+    if (::lstat(it->c_str(), &st) != 0) {
+      continue;
+    }
+    if (S_ISLNK(st.st_mode) || !S_ISREG(st.st_mode)) {
+      continue;
+    }
+    if (::unlink(it->c_str()) == 0) {
+      removed.push_back(*it);
+    }
+  }
+  created_.clear();
+  return removed;
 }
 
 }  // namespace sc

@@ -6,6 +6,8 @@
 
 #include <cctype>
 #include <cmath>
+#include <limits>
+#include <cmath>
 #include <cstdio>
 #include <cstdlib>
 
@@ -101,7 +103,14 @@ AptRate parse_apt_rate(const std::string& text) {
         rate.bytes_per_sec = speed;
         if (!neg) {
           rate.have_eta = true;
-          rate.eta_sec = static_cast<int>(eta);
+          constexpr double kMaxEta = static_cast<double>(std::numeric_limits<int>::max());
+          if (!std::isfinite(eta) || eta <= 0.0) {
+            rate.eta_sec = 0;
+          } else if (eta >= kMaxEta) {
+            rate.eta_sec = std::numeric_limits<int>::max();
+          } else {
+            rate.eta_sec = static_cast<int>(eta);
+          }
         }
         return rate;
       }
@@ -138,8 +147,21 @@ AptRate parse_apt_rate(const std::string& text) {
     i = at > i ? at - 1 : i;
   }
 
-  int eta = 0;
+  long long eta = 0;
   bool have_eta = false;
+  constexpr long long kMaxInt = std::numeric_limits<int>::max();
+  auto add_eta = [&](double v, long long mult) {
+    if (!std::isfinite(v) || v <= 0.0) {
+      return;
+    }
+    const double max_v = static_cast<double>(kMaxInt / mult);
+    if (v >= max_v) {
+      eta = kMaxInt;
+      return;
+    }
+    const long long add = static_cast<long long>(v) * mult;
+    eta = (eta >= kMaxInt - add) ? kMaxInt : (eta + add);
+  };
   for (size_t i = 0; i < lower.size(); ++i) {
     if (!(lower[i] >= '0' && lower[i] <= '9')) {
       continue;
@@ -153,14 +175,14 @@ AptRate parse_apt_rate(const std::string& text) {
       ++at;
     }
     if (lower.compare(at, 3, "min") == 0) {
-      eta += static_cast<int>(value) * 60;
+      add_eta(value, 60);
       have_eta = true;
       i = at + 2;
       continue;
     }
     if (at < lower.size() && lower[at] == 'h' &&
         (at + 1 == lower.size() || !std::isalpha(static_cast<unsigned char>(lower[at + 1])))) {
-      eta += static_cast<int>(value) * 3600;
+      add_eta(value, 3600);
       have_eta = true;
       i = at;
       continue;
@@ -172,7 +194,7 @@ AptRate parse_apt_rate(const std::string& text) {
         i = at;
         continue;
       }
-      eta += static_cast<int>(value);
+      add_eta(value, 1);
       have_eta = true;
       i = at;
     } else {
@@ -181,7 +203,7 @@ AptRate parse_apt_rate(const std::string& text) {
   }
   if (have_eta) {
     rate.have_eta = true;
-    rate.eta_sec = eta;
+    rate.eta_sec = static_cast<int>(eta);
   }
   return rate;
 }

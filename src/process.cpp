@@ -240,13 +240,13 @@ CommandOutput capture_command(const std::vector<std::string>& argv, CaptureOptio
   const auto started = std::chrono::steady_clock::now();
   while (out_open || err_open || !reaped) {
     const auto now = std::chrono::steady_clock::now();
-    if (!killed && !cancel_sent && options.should_stop && options.should_stop()) {
+    if (!reaped && !killed && !cancel_sent && options.should_stop && options.should_stop()) {
       ::kill(pid, SIGTERM);
       cancel_sent = true;
       cancel_time = now;
       result.spawn_error = "Cancelled.";
     }
-    if (!killed && cancel_sent) {
+    if (!reaped && !killed && cancel_sent) {
       const auto since_cancel =
           std::chrono::duration_cast<std::chrono::seconds>(now - cancel_time).count();
       if (since_cancel >= kCancelKillGraceSec) {
@@ -254,7 +254,7 @@ CommandOutput capture_command(const std::vector<std::string>& argv, CaptureOptio
         killed = true;
       }
     }
-    if (!killed && options.timeout_sec > 0) {
+    if (!reaped && !killed && options.timeout_sec > 0) {
       const auto elapsed =
           std::chrono::duration_cast<std::chrono::seconds>(now - started).count();
       if (elapsed > options.timeout_sec) {
@@ -364,13 +364,13 @@ CommandOutput stream_command(const std::vector<std::string>& argv, const StreamO
   const auto started = std::chrono::steady_clock::now();
   while (log_open || status_open || !reaped) {
     const auto now = std::chrono::steady_clock::now();
-    if (!killed && !cancel_sent && options.should_stop && options.should_stop()) {
+    if (!reaped && !killed && !cancel_sent && options.should_stop && options.should_stop()) {
       ::kill(-pid, SIGTERM);
       cancel_sent = true;
       cancel_time = now;
       result.spawn_error = "Cancelled.";
     }
-    if (!killed && cancel_sent) {
+    if (!reaped && !killed && cancel_sent) {
       const auto since_cancel =
           std::chrono::duration_cast<std::chrono::seconds>(now - cancel_time).count();
       if (since_cancel >= kCancelKillGraceSec) {
@@ -378,7 +378,7 @@ CommandOutput stream_command(const std::vector<std::string>& argv, const StreamO
         killed = true;
       }
     }
-    if (!killed && options.timeout_sec > 0) {
+    if (!reaped && !killed && options.timeout_sec > 0) {
       const auto elapsed =
           std::chrono::duration_cast<std::chrono::seconds>(now - started).count();
       if (elapsed > options.timeout_sec) {

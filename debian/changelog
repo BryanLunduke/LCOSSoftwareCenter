@@ -1,3 +1,26 @@
+lcos-software-center (1.1.0-16) unstable; urgency=medium
+
+  * Sanitize incoming privileged helper lines in HelperClient::handle_line()
+    by stripping embedded NUL bytes and normalizing invalid UTF-8 with
+    g_utf8_make_valid() so hostile or non-UTF-8 output never triggers
+    Gtk-CRITICALs or breaks error markup (M1).
+  * Roll back newly created vendor repository files (.sources, keyring, pin)
+    when a vendor-repo install fails or is cancelled before package
+    installation begins, while never removing pre-existing files (M2).
+  * Treat tx->cancelling as a clean cancellation in begin_transaction()
+    on_done even when the helper emits an apt error before exiting (M3).
+  * Clamp ETA parsing in parse_apt_rate() using 64-bit arithmetic so huge ETA
+    values never overflow signed int under UBSan (L1).
+  * Check dpkg_phase_ before setting cancelled_ in HelperClient::cancel() so
+    blocked cancels during dpkg unpack never poison a successful exit (L2).
+  * Verify Steam .deb SHA256 against Valve's signed index before running
+    dpkg-deb -f as root (L3).
+  * Track and close any open operation dialog in ~MainWindow() so destroying
+    MainWindow mid-transaction leaks zero visible dialogs (L4).
+  * Guard process kill/timeout calls in process.cpp with !reaped (C1).
+
+ -- Lunduke Journal <bryan@lunduke.com>  Sat, 26 Dec 2026 00:35:00 +0000
+
 lcos-software-center (1.1.0-15) unstable; urgency=medium
 
   * Fix pkexec cancellation by wiring a stdin cancel pipe from HelperClient
