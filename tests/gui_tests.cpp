@@ -5,6 +5,7 @@
 // `meson test` skips it on a headless build.
 
 #include "catalog.hpp"
+#include "helper_client.hpp"
 #include "installed.hpp"
 #include "main_window.hpp"
 #include "safety.hpp"
@@ -669,6 +670,71 @@ int main(int argc, char** argv) {
 
     window->hide();
     delete window;
+
+    // M1 regression: sanitize_helper_line strips embedded NULs and normalizes invalid UTF-8
+    // so GTK text buffers and Pango markup never emit Gtk-CRITICALs.
+    {
+      const std::string hostile(
+          "ERROR bad-utf8 \xff\xfe\x80\0embedded-nul <tag> & ok",
+          sizeof("ERROR bad-utf8 \xff\xfe\x80\0embedded-nul <tag> & ok") - 1);
+      const std::string clean = lcos::sc::sanitize_helper_line(hostile);
+      check(clean.find('\0') == std::string::npos, "M1: sanitize_helper_line strips NUL bytes");
+      check(g_utf8_validate(clean.data(), static_cast<gssize>(clean.size()), nullptr) != FALSE,
+            "M1: sanitize_helper_line returns valid UTF-8");
+      check(clean.find("embedded-nul") != std::string::npos,
+            "M1: sanitize_helper_line preserves text after NUL");
+      const lcos::sc::HelperLine parsed = lcos::sc::parse_helper_line(clean);
+      check(parsed.kind == lcos::sc::HelperLineKind::Error, "M1: parsed hostile line as Error");
+      char* escaped = g_markup_escape_text(parsed.text.c_str(), -1);
+      const std::string markup = std::string("<b>") + escaped + "</b>";
+      g_free(escaped);
+      GtkWidget* lbl = gtk_label_new(nullptr);
+      gtk_label_set_markup(GTK_LABEL(lbl), markup.c_str());
+      const char* rendered = gtk_label_get_text(GTK_LABEL(lbl));
+      check(rendered != nullptr && std::strstr(rendered, "bad-utf8") != nullptr,
+            "M1: sanitized error renders in GtkLabel markup");
+      g_object_ref_sink(lbl);
+      g_object_unref(lbl);
+    }
+
+    // L4 regression: destroying MainWindow while a transaction dialog is open
+    // hides and deletes the dialog (0 leaked visible dialogs, 0 ASan UAF/double-free).
+    {
+      auto* mid_tx = new lcos::sc::MainWindow(&catalog, &state);
+      app->add_window(*mid_tx);
+      mid_tx->present();
+      mid_tx->begin_transaction("gimp", true, 0.4);
+      pump_ms(120);
+      int open_before = 0;
+      {
+        GList* tops = gtk_window_list_toplevels();
+        for (GList* item = tops; item != nullptr; item = item->next) {
+          const char* t = gtk_window_get_title(GTK_WINDOW(item->data));
+          if (t != nullptr && std::strstr(t, "Install Software") != nullptr &&
+              gtk_widget_get_visible(GTK_WIDGET(item->data))) {
+            ++open_before;
+          }
+        }
+        g_list_free(tops);
+      }
+      check(open_before == 1, "L4: transaction dialog visible before MainWindow destroy");
+      mid_tx->hide();
+      delete mid_tx;
+      pump_ms(150);
+      int open_after = 0;
+      {
+        GList* tops = gtk_window_list_toplevels();
+        for (GList* item = tops; item != nullptr; item = item->next) {
+          const char* t = gtk_window_get_title(GTK_WINDOW(item->data));
+          if (t != nullptr && std::strstr(t, "Install Software") != nullptr &&
+              gtk_widget_get_visible(GTK_WIDGET(item->data))) {
+            ++open_after;
+          }
+        }
+        g_list_free(tops);
+      }
+      check(open_after == 0, "L4: 0 leaked visible dialogs after MainWindow destroy");
+    }
 
     // H2 regression: destroying a MainWindow within <1200 ms while the GLib main
     // loop continues past the 1200 ms warm_catalog() timer must not UAF.

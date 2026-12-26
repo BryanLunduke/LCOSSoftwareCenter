@@ -1,10 +1,12 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 
 #include "aptinfo.hpp"
+#include "aptrate.hpp"
 #include "process.hpp"
 #include "safety.hpp"
 
 #include <clocale>
+#include <climits>
 #include <cstdio>
 #include <fcntl.h>
 #include <glib.h>
@@ -451,6 +453,94 @@ int main() {
             "truncate_utf8 4-byte boundary stays valid UTF-8");
     }
     check(truncate_utf8(s4, 5, "...") == "ab...", "truncate_utf8 steps back before 4-byte char");
+  }
+
+  // L1 regression: huge ETA strings must clamp without signed integer overflow under UBSan.
+  {
+    const lcos::sc::AptRate huge =
+        lcos::sc::parse_apt_rate("999999999h 999999999min 999999999s");
+    check(huge.have_eta, "L1: huge ETA sets have_eta");
+    check(huge.eta_sec == INT_MAX, "L1: huge ETA clamps to INT_MAX");
+
+    const lcos::sc::AptRate huge_rate =
+        lcos::sc::parse_apt_rate("1024 99999999999999999999");
+    check(huge_rate.have_speed && huge_rate.have_eta, "L1: huge RATE line parses");
+    check(huge_rate.eta_sec == INT_MAX, "L1: huge RATE ETA clamps to INT_MAX");
+  }
+
+  // M2 regression: VendorFileRollback removes newly created vendor files on failure,
+  // preserves pre-existing files and symlinks, and leaves files intact after disarm().
+  {
+    char tmpl[] = "/tmp/lcos-sc-rollback-XXXXXX";
+    char* dir = ::mkdtemp(tmpl);
+    check(dir != nullptr, "M2: mkdtemp succeeded");
+    if (dir != nullptr) {
+      const std::string base(dir);
+      const std::string preexisting = base + "/existing.sources";
+      const std::string created_key = base + "/vendor.gpg";
+      const std::string created_src = base + "/vendor.sources";
+      const std::string created_pin = base + "/vendor.pref";
+      const std::string created_link = base + "/vendor.link";
+
+      auto touch_file = [](const std::string& path, const char* data) {
+        FILE* f = std::fopen(path.c_str(), "wb");
+        if (f != nullptr) {
+          std::fputs(data, f);
+          std::fclose(f);
+        }
+      };
+      touch_file(preexisting, "keep-me\n");
+
+      lcos::sc::VendorFileRollback rb;
+      const bool pre_absent = rb.note_before_write(preexisting);
+      check(!pre_absent, "M2: pre-existing file reported as not absent");
+      rb.commit_created(preexisting, pre_absent);
+
+      const bool key_absent = rb.note_before_write(created_key);
+      check(key_absent, "M2: missing keyring reported as absent");
+      touch_file(created_key, "key");
+      rb.commit_created(created_key, key_absent);
+
+      const bool src_absent = rb.note_before_write(created_src);
+      touch_file(created_src, "sources");
+      rb.commit_created(created_src, src_absent);
+
+      const bool pin_absent = rb.note_before_write(created_pin);
+      touch_file(created_pin, "pin");
+      rb.commit_created(created_pin, pin_absent);
+
+      const bool link_absent = rb.note_before_write(created_link);
+      check(::symlink(preexisting.c_str(), created_link.c_str()) == 0, "M2: symlink created");
+      rb.commit_created(created_link, link_absent);
+
+      const std::vector<std::string> removed = rb.rollback();
+      check(removed.size() == 3, "M2: rollback removed exactly 3 newly created regular files");
+      check(g_file_test(preexisting.c_str(), G_FILE_TEST_EXISTS) != FALSE,
+            "M2: pre-existing file preserved");
+      check(g_file_test(created_key.c_str(), G_FILE_TEST_EXISTS) == FALSE,
+            "M2: newly created keyring removed");
+      check(g_file_test(created_src.c_str(), G_FILE_TEST_EXISTS) == FALSE,
+            "M2: newly created sources removed");
+      check(g_file_test(created_pin.c_str(), G_FILE_TEST_EXISTS) == FALSE,
+            "M2: newly created pin removed");
+      check(g_file_test(created_link.c_str(), G_FILE_TEST_IS_SYMLINK) != FALSE,
+            "M2: symlink not unlinked by rollback");
+
+      // Disarmed rollback leaves newly created files in place.
+      lcos::sc::VendorFileRollback rb2;
+      const bool keep_absent = rb2.note_before_write(created_src);
+      touch_file(created_src, "keep-after-disarm");
+      rb2.commit_created(created_src, keep_absent);
+      rb2.disarm();
+      check(rb2.rollback().empty(), "M2: disarmed rollback removes nothing");
+      check(g_file_test(created_src.c_str(), G_FILE_TEST_EXISTS) != FALSE,
+            "M2: disarmed rollback preserves file");
+
+      ::unlink(created_link.c_str());
+      ::unlink(created_src.c_str());
+      ::unlink(preexisting.c_str());
+      ::rmdir(dir);
+    }
   }
 
   if (failures == 0) {

@@ -137,5 +137,25 @@ bool looks_like_key_file(const std::string& path);
 std::string truncate_utf8(const std::string& text, size_t max_bytes,
                           const std::string& suffix = "…");
 
+// Tracks vendor repository files newly created during a plan so they can be
+// rolled back if a subsequent step fails or is cancelled before package
+// installation begins. Pre-existing files are never unlinked.
+class VendorFileRollback {
+ public:
+  // Returns true if path did not exist before writing.
+  bool note_before_write(const std::string& path);
+  // Records path as newly created if note_before_write() saw it absent.
+  void commit_created(const std::string& path, bool was_absent);
+  // Disarms rollback once package installation starts.
+  void disarm();
+  // Unlinks newly created regular files in reverse order. Returns paths removed.
+  std::vector<std::string> rollback();
+  bool armed() const { return armed_; }
+
+ private:
+  bool armed_ = true;
+  std::vector<std::string> created_;
+};
+
 }  // namespace sc
 }  // namespace lcos

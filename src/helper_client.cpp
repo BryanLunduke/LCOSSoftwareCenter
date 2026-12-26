@@ -31,6 +31,26 @@ std::string one_line(std::string text) {
 
 }  // namespace
 
+std::string sanitize_helper_line(const std::string& raw) {
+  if (raw.empty()) {
+    return {};
+  }
+  std::string no_nul;
+  no_nul.reserve(raw.size());
+  for (char ch : raw) {
+    if (ch != '\0') {
+      no_nul.push_back(ch);
+    }
+  }
+  if (no_nul.empty()) {
+    return {};
+  }
+  gchar* valid = g_utf8_make_valid(no_nul.data(), static_cast<gssize>(no_nul.size()));
+  std::string out = valid != nullptr ? std::string(valid) : std::string();
+  g_free(valid);
+  return out;
+}
+
 std::string helper_executable() {
   char buf[4096];
   const ssize_t n = ::readlink("/proc/self/exe", buf, sizeof buf - 1);
@@ -154,10 +174,10 @@ bool HelperClient::start(const std::string& verb, const std::string& app_id, std
 }
 
 void HelperClient::cancel() {
-  cancelled_ = true;
   if (dpkg_phase_ || pid_ == 0 || child_exited_) {
     return;
   }
+  cancelled_ = true;
   if (cancel_fd_ >= 0) {
     ::close(cancel_fd_);
     cancel_fd_ = -1;
@@ -211,7 +231,8 @@ bool HelperClient::on_io(Glib::IOCondition cond) {
 }
 
 void HelperClient::handle_line(const std::string& raw) {
-  const HelperLine event = parse_helper_line(raw);
+  const std::string clean = sanitize_helper_line(raw);
+  const HelperLine event = parse_helper_line(clean);
   if (event.kind == HelperLineKind::Step) {
     started_work_ = true;
     if (cb_.on_step) {

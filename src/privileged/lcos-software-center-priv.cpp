@@ -785,7 +785,7 @@ bool execute_fetch(const std::vector<std::string>& argv, const App& app, const C
     if (!download(url, dest, 512L * 1024L * 1024L, 1800, hosts, error)) {
       return false;
     }
-    if (!deb_name_matches(dest, app, error) || !verify_steam_deb(dest, app, error)) {
+    if (!verify_steam_deb(dest, app, error) || !deb_name_matches(dest, app, error)) {
       ::unlink(dest.c_str());
       return false;
     }
@@ -1075,12 +1075,19 @@ bool execute_drop(const App& app, const Catalog& catalog, std::string* error) {
 
 int execute_plan(const Plan& plan, const App& app, const Catalog& catalog) {
   const int total = static_cast<int>(plan.steps.size());
+  VendorFileRollback vendor_rollback;
+  auto rollback_vendor_files = [&]() {
+    for (const auto& removed : vendor_rollback.rollback()) {
+      emit_log("Rolled back " + removed);
+    }
+  };
   int index = 0;
   for (const auto& step : plan.steps) {
     ++index;
     emit_step(index, total, step.summary);
     emit_progress(total == 0 ? 0 : static_cast<double>(index - 1) / static_cast<double>(total));
     if (stop_requested()) {
+      rollback_vendor_files();
       emit_error("Cancelled.");
       return 1;
     }
@@ -1095,9 +1102,11 @@ int execute_plan(const Plan& plan, const App& app, const Catalog& catalog) {
         ok = run_update(index, total, &error);
         break;
       case StepKind::AptInstall:
+        vendor_rollback.disarm();
         ok = run_install(app, false, index, total, &error);
         break;
       case StepKind::AptInstallDeb:
+        vendor_rollback.disarm();
         ok = run_install(app, true, index, total, &error);
         break;
       case StepKind::AptRemoveCheck:
@@ -1115,26 +1124,62 @@ int execute_plan(const Plan& plan, const App& app, const Catalog& catalog) {
       case StepKind::AptConfigure:
         ok = run_configure(&error);
         break;
-      case StepKind::Fetch:
+      case StepKind::Fetch: {
+        std::string created_path;
+        bool was_absent = false;
+        if (app.source == SourceType::VendorRepo && step.argv.size() == 3) {
+          created_path = step.argv[2];
+          was_absent = vendor_rollback.note_before_write(created_path);
+        }
         ok = execute_fetch(step.argv, app, catalog, &error);
+        if (ok && was_absent) {
+          vendor_rollback.commit_created(created_path, true);
+        }
         break;
-      case StepKind::WriteSources:
+      }
+      case StepKind::WriteSources: {
+        std::string created_path;
+        bool was_absent = false;
+        if (step.argv.size() >= 2) {
+          const Repo* repo = catalog.repo(step.argv[1]);
+          if (repo != nullptr) {
+            created_path = repo->sources_path;
+            was_absent = vendor_rollback.note_before_write(created_path);
+          }
+        }
         ok = execute_sources(step.argv, catalog, &error);
         if (ok) {
           g_added_vendor = true;
+          if (was_absent) {
+            vendor_rollback.commit_created(created_path, true);
+          }
         }
         break;
-      case StepKind::WritePin:
+      }
+      case StepKind::WritePin: {
+        std::string created_path;
+        bool was_absent = false;
+        if (step.argv.size() >= 2) {
+          const Repo* repo = catalog.repo(step.argv[1]);
+          if (repo != nullptr) {
+            created_path = preferences_path_for(repo->id);
+            was_absent = vendor_rollback.note_before_write(created_path);
+          }
+        }
         ok = step.argv.size() >= 2 && execute_pin(catalog, step.argv[1], &error);
         if (step.argv.size() < 2) {
           error = "Internal error.";
+        } else if (ok && was_absent) {
+          vendor_rollback.commit_created(created_path, true);
         }
         break;
+      }
       case StepKind::DropVendor:
         ok = execute_drop(app, catalog, &error);
         break;
     }
     if (!ok) {
+      rollback_vendor_files();
       if (error.empty()) {
         error = "The change failed. Nothing further was done.";
       }

@@ -15,6 +15,7 @@
 #include <gtkmm/box.h>
 #include <gtkmm/button.h>
 #include <gtkmm/checkbutton.h>
+#include <gtkmm/dialog.h>
 #include <gtkmm/flowbox.h>
 #include <gtkmm/label.h>
 #include <gtkmm/listbox.h>
@@ -188,6 +189,7 @@ class MainWindow : public Gtk::ApplicationWindow {
     bool running = false;
     bool cancelling = false;
     bool can_cancel = true;
+    Gtk::Dialog* dialog = nullptr;
     std::shared_ptr<HelperClient> client;
     sigc::connection pulse;
   };

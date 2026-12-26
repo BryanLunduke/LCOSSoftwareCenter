@@ -250,10 +250,16 @@ MainWindow::~MainWindow() {
     busy_->closed = true;
     busy_->running = false;
     busy_->pulse.disconnect();
+    Gtk::Dialog* open_dialog = busy_->dialog;
+    busy_->dialog = nullptr;
     if (busy_->client) {
       busy_->client->cancel();
     }
     busy_.reset();
+    if (open_dialog != nullptr) {
+      open_dialog->hide();
+      delete open_dialog;
+    }
   }
   worker_.shutdown();
   for (auto& entry : pages_) {
@@ -2016,6 +2022,7 @@ void MainWindow::start_list_refresh() {
   auto alive = ui_alive_;
   tx->running = true;
   tx->can_cancel = true;
+  tx->dialog = dialog;
   auto finish_close = [tx, dialog]() {
     if (tx->closed) {
       return;
@@ -2023,6 +2030,7 @@ void MainWindow::start_list_refresh() {
     tx->closed = true;
     tx->running = false;
     tx->pulse.disconnect();
+    tx->dialog = nullptr;
     dialog->hide();
     Glib::signal_idle().connect_once([dialog] { delete dialog; });
   };
@@ -2232,6 +2240,7 @@ void MainWindow::begin_transaction(const std::string& app_id, bool install,
 
   busy_ = std::make_shared<Operation>();
   auto tx = busy_;
+  tx->dialog = dialog;
   const std::string verb = install ? "install" : "remove";
   const std::vector<Step> steps = plan.steps;
   const std::string id = app->id;
@@ -2286,6 +2295,7 @@ void MainWindow::begin_transaction(const std::string& app_id, bool install,
     tx->closed = true;
     tx->running = false;
     tx->pulse.disconnect();
+    tx->dialog = nullptr;
     confirm_ = ConfirmBits();
     dialog->hide();
     Glib::signal_idle().connect_once([this, alive, dialog, refresh] {
@@ -2418,7 +2428,7 @@ void MainWindow::begin_transaction(const std::string& app_id, bool install,
           }
           return;
         }
-        if (error == "Cancelled.") {
+        if (tx->cancelling || error == "Cancelled.") {
           close_dialog(false);
           return;
         }
@@ -2531,6 +2541,7 @@ void MainWindow::offer_repair(bool only_if_needed) {
   auto alive = ui_alive_;
   tx->running = true;
   tx->can_cancel = false;
+  tx->dialog = dialog;
   tx->pulse = Glib::signal_timeout().connect(
       [tx, alive, bar] {
         if (tx->closed || !alive || !alive->load()) {
@@ -2582,6 +2593,7 @@ void MainWindow::offer_repair(bool only_if_needed) {
     tx->closed = true;
     tx->running = false;
     tx->pulse.disconnect();
+    tx->dialog = nullptr;
     dialog->hide();
     Glib::signal_idle().connect_once([dialog] { delete dialog; });
   };

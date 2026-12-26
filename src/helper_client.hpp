@@ -58,6 +58,10 @@ class HelperClient : public std::enable_shared_from_this<HelperClient> {
   int exit_code_ = -1;
 };
 
+// Strips embedded NUL bytes and replaces invalid UTF-8 sequences so helper
+// output is always safe for GTK text buffers and Pango markup.
+std::string sanitize_helper_line(const std::string& raw);
+
 // The helper next to this binary when running from a build tree, otherwise
 // the installed libexec path.
 std::string helper_executable();
